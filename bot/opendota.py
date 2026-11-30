@@ -31,6 +31,7 @@ BASE = "https://api.opendota.com/api"
 MATCH_KEYS = (
     "match_id", "duration", "radiant_win", "radiant_score", "dire_score",
     "start_time", "game_mode", "lobby_type", "version", "od_data",
+    "awards_checked", "awards_tried_at",
 )  # fmt: skip
 PLAYER_KEYS = (
     "player_slot", "isRadiant", "account_id", "personaname", "hero_id",
@@ -38,6 +39,7 @@ PLAYER_KEYS = (
     "net_worth", "total_gold", "hero_damage", "tower_damage", "hero_healing",
     "lane_role", "is_roaming", "obs_placed", "sen_placed", "observer_kills", "sentry_kills",
     "stuns", "camps_stacked", "benchmarks", "rank_tier", "ability_upgrades_arr", "life_state_dead",
+    "award",
 )  # fmt: skip
 
 UNPARSED_TTL = 10 * 60  # re-fetch fresh unparsed matches after 10 min (the parse may land)
@@ -49,6 +51,8 @@ HEROES_TTL = 7 * 86400
 BENCH_TTL = 7 * 86400
 STRATZ_MATCH_TTL = 30 * 60  # STRATZ copies are temporary: OpenDota's replaces them when it's back
 DOWN_FOR = 2 * 60  # after OpenDota times out, go straight to STRATZ for this long
+AWARDS_RETRY = 10 * 60  # STRATZ gets new games with a delay: ask again for awards after this
+AWARDS_GIVE_UP = 2 * 86400  # ...but stop asking once the game is this old
 
 
 class OpenDotaError(Exception):
@@ -152,7 +156,7 @@ class OpenDota:
             if entry is not None:
                 data, fetched_at, permanent = entry
                 if permanent or time.time() - fetched_at < unparsed_ttl(data):
-                    return data
+                    return await self._add_awards(data, key, permanent)
         try:
             raw = await self._request("GET", f"/matches/{match_id}")
         except OpenDotaError as e:
@@ -168,6 +172,31 @@ class OpenDota:
         await self._ensure_benchmarks(m)
         parsed = is_parsed(m)
         await self.db.cache_put(key, m, permanent=parsed)
+        return await self._add_awards(m, key, parsed)
+
+    async def _add_awards(self, m: dict, key: str, permanent: bool) -> dict:
+        """Dota's own MVP / Top Core / Top Support, from STRATZ (OpenDota doesn't have them).
+
+        New games reach STRATZ with a delay, so if they're not there yet this
+        asks again after AWARDS_RETRY, until the game is AWARDS_GIVE_UP old.
+        """
+        if not self.backup or m.get("awards_checked"):
+            return m
+        now = time.time()
+        if now - (m.get("awards_tried_at") or 0) < AWARDS_RETRY:
+            return m
+        try:
+            awards = await self.backup.awards(int(m["match_id"]))
+        except StratzError as e:
+            log.info("STRATZ awards for %s: %s", m.get("match_id"), e)
+            awards = None
+        m = {**m, "awards_tried_at": int(now)}
+        if awards:
+            m["players"] = [{**p, "award": awards[p.get("player_slot")]} if p.get("player_slot") in awards else p for p in m["players"]]
+            m["awards_checked"] = True
+        elif now - (m.get("start_time") or 0) - (m.get("duration") or 0) > AWARDS_GIVE_UP:
+            m["awards_checked"] = True  # STRATZ will never have them
+        await self.db.cache_put(key, m, permanent=permanent)
         return m
 
     async def _match_from_stratz(self, match_id: int, key: str, error: OpenDotaError | None) -> dict | None:

@@ -36,7 +36,7 @@ query($id: Long!) {
   match(id: $id) {
     id didRadiantWin durationSeconds startDateTime gameMode lobbyType parsedDateTime radiantKills direKills
     players {
-      playerSlot isRadiant steamAccountId steamAccount { name } heroId
+      playerSlot isRadiant steamAccountId steamAccount { name } heroId award
       kills deaths assists numLastHits numDenies goldPerMinute experiencePerMinute networth
       heroDamage towerDamage heroHealing lane
       abilities { abilityId time }
@@ -46,6 +46,10 @@ query($id: Long!) {
     }
   }
 }
+"""
+
+AWARDS_QUERY = """
+query($id: Long!) { match(id: $id) { players { playerSlot award } } }
 """
 
 # STRATZ enums list Dota's values in id order, so the index is OpenDota's number.
@@ -99,6 +103,9 @@ def to_opendota(m: dict) -> dict:
             "tower_damage": p.get("towerDamage"),
             "hero_healing": p.get("heroHealing"),
         }
+        if p.get("award") and p["award"] != "NONE":
+            q["award"] = p["award"]  # Dota's own post-game award: MVP, TOP_CORE, TOP_SUPPORT
+            out["awards_checked"] = True
         abilities = sorted(p.get("abilities") or [], key=lambda a: a.get("time") or 0)
         if abilities:
             q["ability_upgrades_arr"] = [a["abilityId"] for a in abilities]
@@ -165,6 +172,15 @@ class Stratz:
         if not m or not m.get("durationSeconds") or not m.get("players"):
             return None
         return to_opendota(m)
+
+    async def awards(self, match_id: int) -> dict[int, str] | None:
+        """Dota's post-game awards, {player_slot: "MVP" / "TOP_CORE" / "TOP_SUPPORT"}.
+
+        None if STRATZ doesn't have them yet (new games show up there with a delay).
+        """
+        m = (await self._query(AWARDS_QUERY, {"id": match_id})).get("match")
+        awards = {p["playerSlot"]: p["award"] for p in (m or {}).get("players") or [] if p.get("award") not in (None, "NONE")}
+        return awards or None
 
     async def _query(self, query: str, variables: dict) -> dict:
         try:

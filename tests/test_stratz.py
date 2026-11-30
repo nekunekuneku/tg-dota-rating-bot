@@ -198,3 +198,94 @@ def test_old_cached_benchmarks_and_heroes_are_used_when_opendota_is_down(tmp_pat
         await db.close()
 
     run(go())
+
+
+# -- Dota's own MVP ----------------------------------------------------------
+
+
+def test_dota_mvp_beats_our_top_score():
+    m = copy.deepcopy(BASE_MATCH)
+    m["players"][9]["award"] = "MVP"  # slot 132, Dazzle, not our top scorer
+    r = rate_match(m)
+    assert r.mvp.slot == 132 and r.mvp_known
+    plain = rate_match(copy.deepcopy(BASE_MATCH))
+    assert plain.mvp.slot == 128 and not plain.mvp_known  # no awards: our top score, unconfirmed
+
+
+def test_dota_mvp_friend_gets_the_star_even_if_not_our_top_scorer():
+    m = copy.deepcopy(BASE_MATCH)
+    m["players"][9]["award"] = "MVP"
+    text = render.summary(rate_match(m), {}, {1128: "Nick", 1132: "GS"})
+    assert "⭐ <b>MVP</b>: GS" in text
+    assert "💪 <b>Best of us</b>: Nick" in text
+
+
+def test_gs_no_mvp_lines_only_when_we_know():
+    from bot import roasts
+
+    c = next(c for c in rate_match(copy.deepcopy(BASE_MATCH)).player_by_slot(0).components if c.key == "deaths")
+    base = {"account_id": 103826341, "name": "GS", "hero": "Pudge", "won": True, "mvp": False}
+    unknown = {roasts.line(c, False, str(s), {**base, "mvp_known": False}) for s in range(80)}
+    known = {roasts.line(c, False, str(s), {**base, "mvp_known": True}) for s in range(80)}
+    assert not any("No MVP" in o or "no MVP" in o for o in unknown)
+    assert any("No MVP" in o or "MVP badge and got neither" in o for o in known)
+    top = {roasts.line(c, False, str(s), {**base, "award": "Top Support"}) for s in range(80)}
+    assert any("Top Support, not MVP" in o for o in top)
+
+
+def test_awards_from_stratz_are_added_and_retried(tmp_path):
+    import bot.opendota as mod
+
+    answers = [None, {"data": {"match": {"players": [{"playerSlot": 132, "award": "MVP"}, {"playerSlot": 0, "award": "NONE"}]}}}]
+    fresh = {**copy.deepcopy(BASE_MATCH), "start_time": int(time.time()) - 3600}  # just played
+
+    def od_handler(req):
+        return httpx.Response(200, json=fresh)
+
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite3"))
+        await db.open()
+        calls = []
+
+        def stratz_handler(req):
+            calls.append(1)
+            body = answers[min(len(calls) - 1, 1)]
+            return httpx.Response(200, json=body or {"data": {"match": None}})  # first: STRATZ doesn't have it yet
+
+        backup = Stratz("t")
+        backup.client = httpx.AsyncClient(transport=httpx.MockTransport(stratz_handler))
+        od = OpenDota(db, backup=backup)
+        od.client = httpx.AsyncClient(base_url=BASE, transport=httpx.MockTransport(od_handler))
+
+        m = await od.match(8000000001)
+        assert not any(p.get("award") for p in m["players"]) and len(calls) == 1
+        await od.match(8000000001)
+        assert len(calls) == 1  # not again right away
+        real = mod.time.time
+        mod.time.time = lambda: real() + mod.AWARDS_RETRY + 1
+        try:
+            m = await od.match(8000000001)
+        finally:
+            mod.time.time = real
+        assert len(calls) == 2 and m["awards_checked"]
+        assert [p["player_slot"] for p in m["players"] if p.get("award") == "MVP"] == [132]
+        await od.match(8000000001)
+        assert len(calls) == 2  # done: never asks again
+        await od.close()
+        await db.close()
+
+    run(go())
+
+
+def test_awards_give_up_on_old_games(tmp_path):
+    def od_handler(req):
+        return httpx.Response(200, json=BASE_MATCH)  # start_time is long ago
+
+    async def go():
+        db, od, _ = await setup(tmp_path, od_handler, None)  # STRATZ: no such match
+        m = await od.match(8000000001)
+        await od.close()
+        await db.close()
+        return m
+
+    assert run(go())["awards_checked"]

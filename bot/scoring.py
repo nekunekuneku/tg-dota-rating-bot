@@ -107,6 +107,7 @@ class PlayerRating:
     blame: float | None = None  # share of the losing team's blame, 0..1
     name: str | None = None  # in-game persona name if public
     abilities: list[int] = field(default_factory=list)  # ability ids in the order first levelled
+    award: str = ""  # Dota's post-game award if known: "MVP", "TOP_CORE", "TOP_SUPPORT"
 
     @property
     def ruin_meter(self) -> float:
@@ -147,6 +148,7 @@ class MatchRating:
     threw: list[PlayerRating] = field(default_factory=list)
     confidence: float = 1.0  # share of weight that had data, averaged
     source: str = "opendota"  # "stratz" when OpenDota was down and STRATZ filled in
+    mvp_known: bool = False  # True when `mvp` is Dota's own MVP, not just our top score
 
     def player_by_account(self, account_id: int) -> PlayerRating | None:
         for p in self.players:
@@ -534,6 +536,7 @@ def rate_match(match: dict) -> MatchRating:
             failures=failures,
             name=p.get("personaname"),
             abilities=list(dict.fromkeys(p.get("ability_upgrades_arr") or [])),
+            award=p.get("award") or "",
         )
         r.verdict = verdict_for(r)
         ratings.append(r)
@@ -561,7 +564,10 @@ def rate_match(match: dict) -> MatchRating:
         players=ratings,
         confidence=round(sum(coverages) / len(coverages), 2) if coverages else 0.0,
     )
-    mr.mvp = max(winners, key=lambda r: r.score) if winners else None
+    # MVP: Dota's own award when we have it (from STRATZ), else our top-scoring winner.
+    dota_mvp = next((r for r in ratings if r.award == "MVP"), None)
+    mr.mvp = dota_mvp or (max(winners, key=lambda r: r.score) if winners else None)
+    mr.mvp_known = dota_mvp is not None
     mr.best_loser = max(losers, key=lambda r: r.score) if losers else None
     mr.threw = sorted([r for r in losers if r.verdict == "Threw?"], key=lambda r: r.score)
     return mr

@@ -95,9 +95,14 @@ def drafted(r: PlayerRating, abilities: dict[int, str]) -> str:
     return " · ".join(escape(abilities[a]) for a in r.abilities if a in abilities)
 
 
+AWARD_NAMES = {"MVP": "MVP", "TOP_CORE": "Top Core", "TOP_SUPPORT": "Top Support"}
+
+
 def joke_ctx(r: PlayerRating, heroes: dict[int, str], friends: dict[int, str], ability_draft: bool, **extra) -> dict:
     """What a joke may know about the player besides the stat itself."""
     ctx = dict(account_id=r.account_id, won=r.won, ad=ability_draft, **extra)
+    if r.award in AWARD_NAMES:
+        ctx["award"] = AWARD_NAMES[r.award]
     if heroes.get(r.hero_id):
         ctx["hero"] = heroes[r.hero_id]
     if friends.get(r.account_id):
@@ -129,6 +134,7 @@ def squad_lines(
     abilities: dict[int, str] | None = None,
     match_id: int = 0,
     ability_draft: bool = False,
+    mvp_known: bool = False,
 ) -> list[str]:
     """Comments for the friends on one team.
 
@@ -161,6 +167,12 @@ def squad_lines(
         notes[best.slot] = (
             ("⭐", "MVP") if best.slot == mvp_slot else ("💪", "best of us")
         ) + ((good if good and good.score > 50 else None),)
+        # Dota's own MVP can be a friend who isn't our top scorer: they still get the star.
+        star = next((r for r in side if r.slot == mvp_slot), None)
+        if star and star is not best:
+            meh.discard(star.slot)
+            star_stat = star.best_stat()
+            notes[star.slot] = ("⭐", "MVP", star_stat if star_stat and star_stat.score > 50 else None)
     else:
         for r in side:
             notes[r.slot] = ("👎", "", bad(r))
@@ -199,7 +211,7 @@ def squad_lines(
         text = f"{icon} <b>{tag[0].upper() + tag[1:]}</b>: {name}" if tag else f"{icon} {name}"
         if stat:
             good = tag in ("MVP", "best of us")
-            ctx = joke_ctx(r, heroes, friends, ability_draft, mvp=tag == "MVP", tag=tag)
+            ctx = joke_ctx(r, heroes, friends, ability_draft, mvp=tag == "MVP", mvp_known=mvp_known, tag=tag)
             text += f" — {escape(roasts.line(stat, good, f'{match_id}:{r.slot}', ctx))}"
         comments.append(text)
     if comments:
@@ -224,14 +236,18 @@ def summary(
         won = ours[0].won
         team = "Radiant" if we_radiant else "Dire"
         lines = [f"{'✅ <b>We won</b>' if won else '❌ <b>We lost</b>'} as {team} · {score}", link, ""]
-        lines += squad_lines(ours, won, mvp_slot, heroes, friends, abilities, m.match_id, m.game_mode == ABILITY_DRAFT)
+        lines += squad_lines(
+            ours, won, mvp_slot, heroes, friends, abilities, m.match_id, m.game_mode == ABILITY_DRAFT, m.mvp_known
+        )
     elif len(sides) == 2:
         lines = [f"⚔️ <b>Friends on both sides</b> · {score}", link]
         for radiant in (True, False):
             side = [r for r in ours if r.is_radiant == radiant]
             won = side[0].won
             lines += ["", f"<b>{'Radiant' if radiant else 'Dire'}</b> {'✅' if won else '❌'}"]
-            lines += squad_lines(side, won, mvp_slot, heroes, friends, abilities, m.match_id, m.game_mode == ABILITY_DRAFT)
+            lines += squad_lines(
+                side, won, mvp_slot, heroes, friends, abilities, m.match_id, m.game_mode == ABILITY_DRAFT, m.mvp_known
+            )
     else:
         # Nobody from the squad: plain summary of the match.
         lines = [header(m), ""]
@@ -280,7 +296,9 @@ def why(m: MatchRating, r: PlayerRating, heroes: dict[int, str], friends: dict[i
         f"Score <b>{round(r.score)}</b>/100 · {verdict_tag(r)} · ruin-meter {signed(r.ruin_meter)}",
         "",
     ]
-    ctx = joke_ctx(r, heroes, friends, m.game_mode == ABILITY_DRAFT, mvp=m.mvp is not None and m.mvp.slot == r.slot)
+    ctx = joke_ctx(
+        r, heroes, friends, m.game_mode == ABILITY_DRAFT, mvp=m.mvp is not None and m.mvp.slot == r.slot, mvp_known=m.mvp_known
+    )
     for c in sorted(r.components, key=lambda c: -c.weight):
         flag = " ⚠️" if c.key in r.failures else ""
         lines.append(f"<b>{escape(c.label)}</b> {round(c.score)} <i>(weight {c.weight}%)</i>{flag}")

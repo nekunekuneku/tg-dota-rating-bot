@@ -21,8 +21,9 @@ for a player are skipped.
 PERSONAL holds lines for specific friends (by Dota friend ID). When one
 fits, it's used instead of the stat joke about half the time. An optional
 "name" overrides what {name} says in that friend's personal lines. Personal
-lines can also use {name}, {stat_key} (deaths, farm, ...), {won}, {mvp}
-and {ad} (Ability Draft game).
+lines can also use {name}, {stat_key} (deaths, farm, ...), {won}, {mvp},
+{mvp_known} (mvp is Dota's own MVP, not just our top score), {award}
+("MVP", "Top Core" or "Top Support", when known) and {ad} (Ability Draft game).
 """
 
 from __future__ import annotations
@@ -259,13 +260,20 @@ ANDREW = {
     ],
 }
 
+def _no_mvp(v):
+    """Safe to say they didn't get MVP: Dota's MVP is known (and isn't them), or they lost."""
+    return not v["mvp"] and (v.get("mvp_known") or not v["won"])
+
+
 GS = {
     "bad": [
-        "No MVP today. {name} is already typing why it's the team's fault",
-        "{kda}. No MVP screenshot for the group chat this time",
-        "Can't farm MVP from the grey screen, {name}",
-        "{name} played for the MVP badge and got neither",
+        (_no_mvp, "No MVP today. {name} is already typing why it's the team's fault"),
+        (_no_mvp, "{kda}. No MVP screenshot for the group chat this time"),
+        (_no_mvp, "Can't farm MVP from the grey screen, {name}"),
+        (_no_mvp, "{name} played for the MVP badge and got neither"),
         (lambda v: not v["won"], "Lost, and no MVP to cry into. Rough day for {name}"),
+        (lambda v: v["mvp"] and v.get("mvp_known"), "Dota gave {name} MVP anyway. The screenshot is already in the group chat"),
+        (lambda v: v.get("award") in ("Top Core", "Top Support"), "{award}, not MVP. {name} wanted the other badge"),
     ],
     "good": [
         (lambda v: v["mvp"], "MVP again. {name} is already screenshotting it"),
@@ -273,7 +281,8 @@ GS = {
         (lambda v: v["mvp"], "MVP. Brace for {name} bringing it up for a week"),
         (lambda v: v["mvp"], "Played for the MVP, not the team. Worked though"),
         (lambda v: not v["won"], "Best on a losing team. {name} will still call it an MVP"),
-        (lambda v: not v["mvp"], "Good game, but no MVP. {name} is devastated"),
+        (_no_mvp, "Good game, but no MVP. {name} is devastated"),
+        (lambda v: v.get("award") in ("Top Core", "Top Support"), "{award}. Nice, but {name} only collects MVPs"),
     ],
 }
 GS_SMURF = {

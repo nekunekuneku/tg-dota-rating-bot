@@ -83,7 +83,7 @@ A bad KDA alone isn't enough. A support who went 3/9/9 with a normal kill partic
 
 **Blame %** on the losing team: each loser's deficit is `max(0, 55 − score)`. Each player's share of the total deficit is their blame.
 
-**MVP** is the highest score on the winning team. **Best on losing side** is the highest score on the losing team.
+**MVP** is Dota's own post-game MVP when the bot knows it (from STRATZ, which gets new games with a delay, so it can show up a little after the game). Until then it's the highest score on the winning team. **Best on losing side** is the highest score on the losing team.
 
 ## Known limits
 
