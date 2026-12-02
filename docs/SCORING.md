@@ -26,7 +26,7 @@ The fallback can still swap pos 1 and pos 2, since a mid and a carry both farm a
 | **Buildings** | tower/building damage | Same hero |
 | **Kill participation** | (kills + assists) / team kills | Normal for the **position** |
 | **Deaths** | deaths per 10 min | Normal for the position |
-| **Stuns & healing** | stun seconds per min (parsed only), healing (only for heroes that heal) | Fixed norm / same hero |
+| **Stuns & healing** | stun seconds per min (parsed only, only for heroes that stun), healing (only for heroes that heal) | Same hero / same hero |
 | **Vision** | (obs + sentries + 2 × dewards) per 10 min (parsed only) | Normal for the position |
 
 "Compared to same hero" uses OpenDota's percentile. For example, if your GPM beat 70% of recent public Anti-Mage games, your farm is 70.
@@ -44,7 +44,7 @@ At the norm you get 50. One `spread` better gives about 88, and one `spread` wor
 | Kill participation | 55% | 60% | 55% | 60% | 60% | 15% |
 | Deaths / 10 min | 1.4 | 1.7 | 2.0 | 2.4 | 2.4 | 0.9 |
 | Wards / 10 min | 0.3 | 0.3 | 0.6 | 3.5 | 6.0 | 60% of norm |
-| Stuns s/min | 1.0 for everyone | | | | | 1.0 |
+| Stuns s/min | what's normal for the hero (see below) | | | | | |
 
 ## 3. Combine them using position weights
 
@@ -61,6 +61,8 @@ Each row adds up to 100:
 ```
 score = Σ(component × weight) / Σ(weight of components we have data for)
 ```
+
+Stuns are compared with what's normal for the hero: the median stuns per minute in recent pro games (`bot/hero_stuns.py`), so Lion is expected to stun far more than Gyrocopter. Heroes that basically can't stun (Lycan, Slark, Anti-Mage and others under 0.25 s/min) skip stuns entirely instead of losing points, and the 🔍 breakdown says so. Rare heroes without enough pro games use 1.0 s/min.
 
 When the replay isn't parsed yet, vision and stuns are missing. They're **dropped, and the other weights are scaled up**. Missing data is never treated as a zero. Until the replay is parsed, the card warns that roles and some stats may be wrong. Tap 🔄 Refresh to re-check.
 

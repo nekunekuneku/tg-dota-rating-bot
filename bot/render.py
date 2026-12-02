@@ -10,6 +10,7 @@ import time
 from html import escape as _escape
 
 from . import roasts
+from .hero_stuns import NO_STUN_BELOW, STUNS_PER_MIN
 from .scoring import COMPONENT_LABELS, MatchRating, PlayerRating
 
 def escape(text: str) -> str:
@@ -310,8 +311,14 @@ def why(m: MatchRating, r: PlayerRating, heroes: dict[int, str], friends: dict[i
             ctx = {**ctx, "personal": False}  # a personal line at most once per breakdown
         lines.append(f"<blockquote>{body}</blockquote>")
 
-    if r.skipped:
-        names = ", ".join(escape(COMPONENT_LABELS[k]) for k in r.skipped)
+    skipped = list(r.skipped)
+    hero_norm = STUNS_PER_MIN.get(r.hero_id)
+    if "impact" in skipped and m.parsed and hero_norm is not None and hero_norm < NO_STUN_BELOW:
+        skipped.remove("impact")
+        hero = escape(heroes.get(r.hero_id, "this hero"))
+        lines.append(f"\n<i>Stuns not counted: {hero} doesn't really stun. Weights rescaled.</i>")
+    if skipped:
+        names = ", ".join(escape(COMPONENT_LABELS[k]) for k in skipped)
         lines.append(f"\n<i>Not counted (no data yet): {names}. Weights rescaled.</i>")
 
     pos_note = "from lanes in the replay" if r.position_source == "lanes" else "guessed from last hits (no replay yet)"

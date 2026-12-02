@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .hero_stuns import NO_STUN_BELOW, STUNS_PER_MIN
+
 # ---------------------------------------------------------------------------
 # Tunables. Everything that decides a verdict lives here.
 # ---------------------------------------------------------------------------
@@ -381,13 +383,20 @@ def _impact(p: dict, pos: int, minutes: float) -> Component | None:
     values: dict = {}
 
     stuns = p.get("stuns")
-    if stuns is not None and minutes > 0:
+    # Judge stuns against what this hero normally does (hero_stuns.py); heroes
+    # without real stuns (Lycan, Slark...) skip them instead of losing points.
+    hero_norm = STUNS_PER_MIN.get(int(p.get("hero_id") or 0))
+    stunner = hero_norm is None or hero_norm >= NO_STUN_BELOW
+    if stuns is not None and minutes > 0 and stunner:
         per_min = float(stuns) / minutes
+        norm = hero_norm if hero_norm is not None else STUN_NORM
+        spread = max(0.8 * hero_norm, 0.4) if hero_norm is not None else STUN_SPREAD
         values["stuns"] = f"{float(stuns):.0f}"
+        normal = "for the hero" if hero_norm is not None else "overall"
         parts.append(
             (
-                around_norm(per_min, STUN_NORM, STUN_SPREAD),
-                f"{float(stuns):.0f}s of stuns ({per_min:.1f}s/min)",
+                around_norm(per_min, norm, spread),
+                f"{float(stuns):.0f}s of stuns ({per_min:.1f}s/min, normal {normal}: {norm:.1f})",
                 f"{float(stuns):.0f}s of stuns",
             )
         )

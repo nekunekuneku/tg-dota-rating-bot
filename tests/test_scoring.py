@@ -143,3 +143,26 @@ def test_parse_ids():
     assert parse_account_id("https://steamcommunity.com/id/vanity") is None
     assert parse_account_id("hello") is None
     assert parse_match_id("https://www.opendota.com/matches/8012345678") == 8012345678
+
+
+def test_stuns_judged_per_hero(match):
+    """Heroes without real stuns skip the stun part; stunners are held to their hero's normal."""
+    from bot.hero_stuns import NO_STUN_BELOW, STUNS_PER_MIN
+
+    assert STUNS_PER_MIN[77] < NO_STUN_BELOW  # Lycan
+    assert STUNS_PER_MIN[26] > 1.5  # Lion
+
+    match["version"] = 21  # parsed
+    p = match["players"][5]  # a winner, so nothing else about the game changes
+    p.update(hero_id=77, stuns=0)  # Lycan with no stuns
+    r = rate_match(match).player_by_slot(p["player_slot"])
+    assert "impact" not in [c.key for c in r.components]
+
+    p.update(hero_id=26, stuns=0)  # Lion with no stuns: that is bad
+    r = rate_match(match).player_by_slot(p["player_slot"])
+    impact = next(c for c in r.components if c.key == "impact")
+    assert impact.score < 20 and "normal for the hero" in impact.detail
+
+    p.update(stuns=STUNS_PER_MIN[26] * 40)  # exactly a normal Lion over 40 minutes
+    r = rate_match(match).player_by_slot(p["player_slot"])
+    assert round(next(c for c in r.components if c.key == "impact").score) == 50
