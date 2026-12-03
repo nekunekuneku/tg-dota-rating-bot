@@ -277,7 +277,8 @@ def test_player_types_are_different_where_possible():
     s.profiles[2].deaths = 7  # Bob is nearly a donor (7 of 7.5)
     types = dict(us_text.player_types(s))
     assert types == {1: "main", 2: "donor"}  # Bob gets the near miss, not a second "main"
-    assert "is <b>The" in us_text.type_line(s, 1, types[1], HEROES)
+    line = plain(us_text.type_line(s, 1, types[1], HEROES))
+    assert line.startswith("Ann: 12.0 kills a game.") and "The " not in line.split(".")[0]
 
 
 def test_form_and_prediction():

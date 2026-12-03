@@ -834,27 +834,27 @@ def awards(s: Story) -> list[str]:
     return out
 
 
-# Player types, from all of each friend's games in the period: (title, what it shows, lines)
+# Habits (each friend's strongest one), from all of each friend's games in the period: (what it shows, lines)
 TYPES = {
-    "hostage": ("The Hostage", "{share}% of games on {h1}, {h2} and {h3}",
+    "hostage": ("{share}% of games on {h1}, {h2} and {h3}",
                 ["Found three heroes years ago and never left", "The draft is decided before the game starts"]),
-    "tourist": ("The Tourist", "{distinct} different heroes in {n} games",
+    "tourist": ("{distinct} different heroes in {n} games",
                 ["Visits every hero, masters none", "Random would be more consistent"]),
-    "donor": ("The Donor", "{deaths:.1f} deaths a game",
+    "donor": ("{deaths:.1f} deaths a game",
               ["Gives generously to the enemy's gold", "First in line to die for the team, whether the team asked or not"]),
-    "main": ("The Main Character", "{kills:.1f} kills a game",
+    "main": ("{kills:.1f} kills a game",
              ["Everyone else is the supporting cast", "The kill feed is a personal highlight reel"]),
-    "enabler": ("The Enabler", "{assists:.1f} assists a game",
+    "enabler": ("{assists:.1f} assists a game",
                 ["Makes everyone else look good", "Behind every kill is {name}, and nobody notices"]),
-    "vampire": ("The Vampire", "{night}% of games after midnight",
+    "vampire": ("{night}% of games after midnight",
                 ["Only comes out at night", "Sunlight is for people with jobs"]),
-    "grinder": ("The Grinder", "{per_session:.1f} games a night",
+    "grinder": ("{per_session:.1f} games a night",
                 ["'One more' means five", "Doesn't play sessions, works shifts"]),
-    "scientist": ("The Mad Scientist", "{adp}% of games are Ability Draft",
+    "scientist": ("{adp}% of games are Ability Draft",
                   ["Normal Dota is for normal people", "Why pick a hero when you can build one"]),
-    "speedrunner": ("The Speedrunner", "{turbop}% of games are Turbo",
+    "speedrunner": ("{turbop}% of games are Turbo",
                     ["Real Dota takes too long", "Has places to be. Not many, but some"]),
-    "regular": ("The Regular", "nothing stands out", ["The most suspicious type of all", "Perfectly average. Unsettling"]),
+    "regular": ("nothing stands out", ["Perfectly average. Unsettling", "Hard to roast. Annoying"]),
 }  # fmt: skip
 
 
@@ -909,7 +909,7 @@ def player_types(s: Story) -> list[tuple[int, str]]:
 
 def type_line(s: Story, aid: int, key: str, heroes: dict[int, str]) -> str:
     p = s.profiles[aid]
-    title, what, lines = TYPES[key]
+    what, lines = TYPES[key]
     top = [hero(heroes, h) for h, _ in p.top()] + ["?"] * 3
     picked = sum(p.heroes.values()) or 1
     v = {
@@ -918,11 +918,11 @@ def type_line(s: Story, aid: int, key: str, heroes: dict[int, str]) -> str:
         "night": round(100 * p.midnight.n / p.n), "per_session": p.per_session,
         "adp": round(100 * p.ad / p.n), "turbop": round(100 * p.turbo / p.n), "name": escape(p.name),
     }  # fmt: skip
-    return f"<b>{escape(p.name)}</b> is <b>{title}</b>: {what.format(**v)}. " + say(s, "type" + p.name, lines, name=escape(p.name))
+    return f"<b>{escape(p.name)}</b>: {what.format(**v)}. " + say(s, "type" + p.name, lines, name=escape(p.name))
 
 
 def awards_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
-    lines = ["<b>Player types</b> <i>(all their games, 6 months)</i>"]
+    lines = ["<b>Habits</b> <i>(all their games, 6 months)</i>"]
     lines += ["🧬 " + type_line(s, aid, key, heroes) for aid, key in player_types(s)]
     got = awards(s)
     lines += ["", f"<b>Awards</b> <i>(last {s.rated} games together)</i>"]
@@ -1039,9 +1039,6 @@ def story(s: Story, heroes: dict[int, str]) -> str:
     elif s.win_streak.n >= 4:
         w = s.win_streak
         lines.append(f"🔥 Best run: {w.n} wins in a row ({span(w.start, w.end)}). " + say(s, "wrun", WIN_RUN))
-    types = player_types(s)
-    if types:
-        lines.append("🧬 " + " · ".join(f"{escape(s.profiles[aid].name)}: {TYPES[key][0]}" for aid, key in types))
     lines.append(prediction_line(s))
     lines += ["", "<i>Tap a chapter for the full story.</i>"]
     return "\n".join(lines)

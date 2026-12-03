@@ -18,12 +18,12 @@ A small Telegram bot for a friend group. Ask it about a match and it tells you w
 | `/ourlast [names] [N]` | The squad's last game (2+ friends in it), or a list of the last N. With names: only games they all played |
 | `/match <id>` | Rate any match |
 | `/week`, `/month` | Leaderboard and awards |
-| `/us <names>` | The story of 2+ friends playing together over 6 months: a story card, then chapters (heroes, nemesis, how you win and lose, better together?, who carries who, awards and player types, streaks and cursed nights, rivalry). One name: their best duo partners. No names: the squad's best and worst duos |
+| `/us <names>` | The story of 2+ friends playing together over 6 months: a story card, then chapters (heroes, nemesis, how you win and lose, better together?, who carries who, awards and habits, streaks and cursed nights, rivalry). One name: their best duo partners. No names: the squad's best and worst duos |
 | `/scoring` | Short explanation of the formula |
 
 Examples: `/last`, `/last nick`, `/last nick 5`, `/last 5` (then tap a name), `/ourlast 10`, `/ourlast nick andrew 3`, `/us nick mic`.
 
-For `/us`, a game counts when all the named friends were on the same team (other friends may have been there too). The newest 30 of those games are fully rated for "who carries who" and the awards, so the first `/us` for a group can take a little while. Player types, form and hero droughts use all of each friend's games in the 6 months. The 🔮 line is a rough guess from how the group does at this time of day, on this weekday, and this deep into a night. Times of day use `BOT_TZ` (default `Asia/Singapore`). The jokes are in `bot/us_text.py`.
+For `/us`, a game counts when all the named friends were on the same team (other friends may have been there too). The newest 30 of those games are fully rated for "who carries who" and the awards, so the first `/us` for a group can take a little while. Habits, form and hero droughts use all of each friend's games in the 6 months. The 🔮 line is a rough guess from how the group does at this time of day, on this weekday, and this deep into a night. Times of day use `BOT_TZ` (default `Asia/Singapore`). The jokes are in `bot/us_text.py`.
 Names match loosely: `/last smurf` finds GS Smurf. An exact name wins, so `/last gs` means GS, not GS Smurf.
 
 ## Friend list
