@@ -13,7 +13,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from . import render
+from . import render, us, us_text
 from .opendota import OpenDotaError
 from .scoring import MatchRating
 from .service import Friend, Service, find_friend, find_friends, parse_match_id
@@ -30,6 +30,8 @@ HELP = (
     "Names: only games they all played\n"
     "/match <code>&lt;id&gt;</code> – rate any match\n"
     "/week, /month – leaderboard\n"
+    "/us <code>names</code> – the story of you playing together (6 months). "
+    "One name: their best duo partners. No names: the squad's best and worst duos\n"
     "/scoring – how the score is calculated\n\n"
     "In lists: R ranked · N normal · T turbo · AD ability draft.\n"
     "Examples: <code>/last nick</code>, <code>/last nick 5</code>, <code>/ourlast 5</code>, <code>/ourlast nick andrew 3</code>. "
@@ -95,6 +97,25 @@ def kb_highlights(rows: list[dict], days: int) -> InlineKeyboardMarkup | None:
     if worst[1].match_id != best[1].match_id:
         buttons.append(btn(f"🤡 Shame of the {period}", f"o:{worst[1].match_id}"))
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
+
+
+def roster_ids(svc: Service, who: list[Friend]) -> str:
+    return ".".join(str(svc.roster.index(f)) for f in who)
+
+
+def kb_story(svc: Service, who: list[Friend], current: str = "o") -> InlineKeyboardMarkup:
+    """Chapter buttons under a /us card; the open chapter is marked."""
+    ids = roster_ids(svc, who)
+    buttons = [btn(("· " if key == current else "") + label, f"u:{ids}:{key}") for key, label in us_text.CHAPTERS]
+    if current != "o":
+        buttons.append(btn("📖 Story", f"u:{ids}:o"))
+    return InlineKeyboardMarkup(inline_keyboard=[buttons[i : i + 4] for i in range(0, len(buttons), 4)])
+
+
+def kb_pairs(svc: Service, rows) -> InlineKeyboardMarkup | None:
+    """One button per pair: opens that pair's story as a new message."""
+    buttons = [btn(f"{a.name} + {b.name}", f"v:{roster_ids(svc, [a, b])}") for a, b, _ in rows[:12]]
+    return InlineKeyboardMarkup(inline_keyboard=[buttons[i : i + 2] for i in range(0, len(buttons), 2)]) if buttons else None
 
 
 # -- shared bits -------------------------------------------------------------
@@ -288,6 +309,54 @@ async def cmd_month(message: Message, svc: Service) -> None:
     await period(message, svc, 30)
 
 
+@router.message(Command("us"))
+async def cmd_us(message: Message, command: CommandObject, svc: Service) -> None:
+    text = (command.args or "").strip()
+    who = find_friends(svc.roster, text) if text else []
+    if isinstance(who, str):
+        await message.reply(render.escape(who))
+        return
+    if len(who) >= 2:
+        await story_reply(message, svc, who)
+        return
+    await typing(message)
+    try:
+        rows = await us.pairs(svc.od, svc.roster)
+    except OpenDotaError as e:
+        await message.reply(str(e))
+        return
+    if who:
+        f = who[0]
+        rows = us_text.sort_pairs([(a, b, r) if a == f else (b, a, r) for a, b, r in rows if f in (a, b)], 5)
+        await message.reply(us_text.pairs_card(rows, f.name), reply_markup=kb_pairs(svc, rows))
+    else:
+        rows = us_text.sort_pairs(rows, 10)
+        await message.reply(us_text.pairs_card(rows), reply_markup=kb_pairs(svc, rows))
+
+
+async def story_reply(message: Message, svc: Service, who: list[Friend]) -> None:
+    """Post a /us story card. The first one for a group can take a while (rates up to 30 games)."""
+    label = " + ".join(f.name for f in who)
+    status = await message.reply(f"📖 Reading 6 months of {render.escape(label)}…")
+    last_edit = time.monotonic()
+
+    async def progress(done: int, total: int) -> None:
+        nonlocal last_edit
+        if done < total and time.monotonic() - last_edit > 4:
+            last_edit = time.monotonic()
+            with contextlib.suppress(Exception):
+                await status.edit_text(f"📖 Rating your last {total} games together… {done}/{total}")
+
+    try:
+        s = await us.build(svc.od, who, svc.roster, progress)
+        heroes = await svc.od.heroes()
+    except OpenDotaError as e:
+        await status.edit_text(str(e))
+        return
+    kb = kb_story(svc, who) if s.record.n >= us_text.MIN_GAMES else None
+    await status.edit_text(us_text.story(s, heroes), reply_markup=kb)
+
+
 # -- buttons -----------------------------------------------------------------
 
 
@@ -376,3 +445,39 @@ async def on_match_button(cb: CallbackQuery, svc: Service) -> None:
     await edit(cb, text, kb)
     with contextlib.suppress(TelegramBadRequest):  # too late to answer: the card is updated anyway
         await cb.answer(note or None, show_alert=bool(note))
+
+
+def parse_who(svc: Service, ids: str) -> list[Friend] | None:
+    try:
+        who = [svc.roster[int(i)] for i in ids.split(".")]
+    except (ValueError, IndexError):
+        return None
+    return who if len(who) >= 2 else None
+
+
+@router.callback_query(F.data.startswith("u:"))
+async def on_us(cb: CallbackQuery, svc: Service) -> None:
+    """A chapter button under a /us card: swap the card for that chapter."""
+    _, ids, key = (cb.data.split(":") + ["", ""])[:3]
+    who = parse_who(svc, ids)
+    if not who:
+        await cb.answer()
+        return
+    await cb.answer()  # building can take a moment if the cache went stale
+    try:
+        s = await us.build(svc.od, who, svc.roster)
+        heroes = await svc.od.heroes()
+    except OpenDotaError as e:
+        await cb.message.reply(str(e))
+        return
+    text = us_text.story(s, heroes) if key == "o" else us_text.chapter(s, key, heroes)
+    await edit(cb, text, kb_story(svc, who, key))
+
+
+@router.callback_query(F.data.startswith("v:"))
+async def on_pair(cb: CallbackQuery, svc: Service) -> None:
+    """A pair tapped under /us: post their story."""
+    who = parse_who(svc, cb.data[2:])
+    await cb.answer()
+    if who:
+        await story_reply(cb.message, svc, who)

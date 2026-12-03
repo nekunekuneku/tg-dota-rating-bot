@@ -31,7 +31,7 @@ BASE = "https://api.opendota.com/api"
 MATCH_KEYS = (
     "match_id", "duration", "radiant_win", "radiant_score", "dire_score",
     "start_time", "game_mode", "lobby_type", "version", "od_data",
-    "awards_checked", "awards_tried_at",
+    "awards_checked", "awards_tried_at", "radiant_gold_adv",
 )  # fmt: skip
 PLAYER_KEYS = (
     "player_slot", "isRadiant", "account_id", "personaname", "hero_id",
@@ -53,6 +53,12 @@ STRATZ_MATCH_TTL = 30 * 60  # STRATZ copies are temporary: OpenDota's replaces t
 DOWN_FOR = 2 * 60  # after OpenDota times out, go straight to STRATZ for this long
 AWARDS_RETRY = 10 * 60  # STRATZ gets new games with a delay: ask again for awards after this
 AWARDS_GIVE_UP = 2 * 86400  # ...but stop asking once the game is this old
+HISTORY_TTL = 30 * 60
+# The fields /us needs from a player's match list (OpenDota sends only these)
+HISTORY_FIELDS = [
+    "hero_id", "kills", "deaths", "assists", "player_slot", "radiant_win",
+    "duration", "start_time", "game_mode", "lobby_type",
+]  # fmt: skip
 
 
 class OpenDotaError(Exception):
@@ -286,6 +292,32 @@ class OpenDota:
             lambda: self.backup.player_matches(account_id, limit, since),
         )
         return [r for r in data if (r.get("start_time") or 0) >= since][:limit]
+
+    async def history(self, account_id: int, days: int) -> list[dict]:
+        """Every match in the last `days` days (all modes), slim rows. Cached for a while."""
+        key = f"hist:{account_id}:{days}"
+        return await self._cached_list(
+            key, f"/players/{account_id}/matches", {"date": days, "significant": 0, "project": HISTORY_FIELDS}
+        )
+
+    async def hero_matchups(self, account_id: int, with_ids: list[int], days: int) -> list[dict]:
+        """Per hero: games/wins as it, with it and against it, in games with all of `with_ids`."""
+        key = f"vs:{account_id}:{'.'.join(map(str, sorted(with_ids)))}:{days}"
+        return await self._cached_list(key, f"/players/{account_id}/heroes", {"date": days, "included_account_id": with_ids})
+
+    async def _cached_list(self, key: str, path: str, params: dict) -> list[dict]:
+        cached = await self.db.cache_get(key, HISTORY_TTL)
+        if cached is not None:
+            return cached
+        try:
+            data = await self._request("GET", path, **params) or []
+        except OpenDotaError:
+            old = await self.db.cache_get(key, None)  # an old copy beats none
+            if old is not None:
+                return old
+            raise
+        await self.db.cache_put(key, data)
+        return data
 
     async def _player_list(self, account_id: int, path: str, params: dict, from_backup) -> list[dict]:
         """OpenDota's list, or STRATZ's when OpenDota fails and a STRATZ key is set."""

@@ -59,6 +59,7 @@ COMMANDS = [
     BotCommand(command="match", description="Rate a match by ID"),
     BotCommand(command="week", description="Leaderboard, 7 days"),
     BotCommand(command="month", description="Leaderboard, 30 days"),
+    BotCommand(command="us", description="Your story together. /us nick mic"),
     BotCommand(command="scoring", description="How scores work"),
     BotCommand(command="help", description="Help"),
 ]

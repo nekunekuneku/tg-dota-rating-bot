@@ -1,0 +1,763 @@
+"""The words for /us: a story card and chapters built from us.Story.
+
+Lines are picked with a stable hash (names + chapter + number of games), so the
+same card says the same thing until you play another game together. Edit or
+add lines freely; {placeholders} are filled from the numbers next to them.
+"""
+
+from __future__ import annotations
+
+import zlib
+
+from .render import escape
+from .us import DAYS, Rec, Story, local
+
+CHAPTERS = [
+    ("h", "🦸 Heroes"),
+    ("n", "😈 Nemesis"),
+    ("w", "⚖️ Win/Lose"),
+    ("t", "🤝 Together?"),
+    ("c", "🎒 Carries"),
+    ("s", "🔥 Streaks"),
+    ("r", "⚔️ Rivalry"),
+]
+
+MIN_GAMES = 3
+
+
+def pick(lines: list[str], *seed) -> str:
+    return lines[zlib.crc32("|".join(map(str, seed)).encode()) % len(lines)]
+
+
+def names(s: Story) -> str:
+    n = [f"<b>{escape(x)}</b>" for x in s.names]
+    return " + ".join(n) if len(n) == 2 else ", ".join(n[:-1]) + " + " + n[-1]
+
+
+def you(n: int) -> str:
+    return {2: "you two", 3: "you three"}.get(n, f"the {n} of you")
+
+
+def hero(heroes: dict[int, str], hid: int) -> str:
+    return escape(heroes.get(hid, f"Hero #{hid}"))
+
+
+def day(ts: int) -> str:
+    t = local(ts)
+    return f"{t:%a} {t.day} {t:%b}"
+
+
+def span(a: int, b: int) -> str:
+    return day(a) if local(a).date() == local(b).date() else f"{day(a)} – {day(b)}"
+
+
+def k(gold: int) -> str:
+    return f"{gold / 1000:.0f}k"
+
+
+def say(s: Story, chapter: str, lines: list[str], **v) -> str:
+    """One flavour line, filled in and in italics."""
+    return "<i>" + pick(lines, *s.names, chapter, s.record.n, *v.values()).format(**v) + "</i>"
+
+
+# -- the record ------------------------------------------------------------------
+
+RECORD = [
+    (60, [
+        "{pct}%. Genuinely good together. Nobody tell the matchmaker",
+        "{pct}% together. Keep queueing and never change anything, including your socks",
+        "{pct}%. The MMR actually goes up when you queue together. Who knew that was possible",
+    ]),
+    (53, [
+        "More wins than losses. Not a dynasty, but the MMR points the right way",
+        "{pct}%. Better than a coin flip, and a coin can't type gg",
+        "Slightly winning. The kind of record you screenshot and crop carefully",
+    ]),
+    (47, [
+        "{pct}%. A coin flip would do the same job and never tilt",
+        "Six months of games and the MMR has barely moved. A treadmill with heroes",
+        "Perfectly balanced. Every win paid back with a loss, as all things should be",
+    ]),
+    (40, [
+        "Losing more than winning. Together you're a slow leak",
+        "{l} losses. The queue button has been a mistake {l} times",
+        "{pct}%. Not a disaster, just a long, slow decline with good banter",
+    ]),
+    (0, [
+        "{pct}%. That's not a duo, that's a support group",
+        "Statistically, the problem is queueing together",
+        "{pct}% together. The enemy team should be sending thank-you cards",
+    ]),
+]  # fmt: skip
+
+
+def record_line(s: Story) -> str:
+    r = s.record
+    lines = next(lines for floor, lines in RECORD if r.pct >= floor)
+    return say(s, "rec", lines, pct=r.pct, w=r.w, l=r.l)
+
+
+# -- better together? -----------------------------------------------------------
+
+TOGETHER_BETTER = [
+    "You win more together than apart. Whatever you're doing in voice, keep doing it",
+    "Better together by {diff} points. Disgusting, but true",
+    "Together beats apart by {diff} points. Rare for this friend group",
+]
+TOGETHER_WORSE = [
+    "{all} win more without the others. Maybe stop queueing together. (You won't)",
+    "Together you're {diff} points worse. The friendship is costing MMR",
+    "You're each other's biggest problem: {diff} points worse together",
+]
+TOGETHER_MIXED = [
+    "{up} wins more with company ({upt}% vs {upa}% apart). {down} wins less. Someone's being carried, and someone's paying for it",
+    "Good deal for {up} ({upa}% → {upt}%), bad deal for {down} ({downa}% → {downt}%). One of you is a backpack",
+]
+TOGETHER_SAME = [
+    "Together or apart, about the same. You're not helping each other. Not hurting either",
+    "Same win rate together as apart. The friendship is MMR-neutral",
+]
+
+
+def together_verdict(s: Story) -> str | None:
+    apart = {f.name: s.apart[f.account_id] for f in s.friends if s.apart[f.account_id].n >= 5}
+    if not apart:
+        return None
+    t = s.record.pct
+    pcts = {n: r.pct for n, r in apart.items()}
+    if t >= max(pcts.values()) + 4:
+        return say(s, "tog", TOGETHER_BETTER, diff=t - max(pcts.values()))
+    if t <= min(pcts.values()) - 4:
+        everyone = "Both of you" if len(s.friends) == 2 else f"All {len(s.friends)} of you"
+        return say(s, "tog", TOGETHER_WORSE, diff=min(pcts.values()) - t, all=everyone)
+    up = max(pcts, key=lambda n: t - pcts[n])
+    down = min(pcts, key=lambda n: t - pcts[n])
+    if t - pcts[up] >= 4 and pcts[down] - t >= 4:
+        return say(
+            s, "tog", TOGETHER_MIXED,
+            up=escape(up), upt=t, upa=pcts[up], down=escape(down), downt=t, downa=pcts[down],
+        )  # fmt: skip
+    return say(s, "tog", TOGETHER_SAME)
+
+
+PLUS_LUCKY = [
+    "lucky charm. Invite more often",
+    "the win rate goes up when {name} shows up. Suspicious",
+    "{name} joins, you win. Simple",
+]
+PLUS_CURSED = [
+    "the win rate drops when {name} joins. Just saying",
+    "a third wheel with a hero",
+    "{name} brings snacks and losses",
+]
+
+
+JUST_BAD = ["without a babysitter it falls apart", "you need adult supervision", "the friends who join are doing the work"]
+JUST_GOOD = ["extra friends just get in the way", "best when it's only you. Keep it that way"]
+
+
+def plus_line(s: Story, name: str, r: Rec) -> str:
+    line = f"+ {escape(name)}: {r} ({r.pct}%)"
+    if r.n >= 5 and r.pct >= s.record.pct + 10:
+        line += " — " + say(s, "plus", PLUS_LUCKY, name=escape(name))
+    elif r.n >= 5 and r.pct <= s.record.pct - 10:
+        line += " — " + say(s, "plus", PLUS_CURSED, name=escape(name))
+    return line
+
+
+# -- heroes ----------------------------------------------------------------------
+
+BEST_PICK = [
+    "{name} on {hero}: {rec}. First-pick it and nobody argues",
+    "{hero} in {name}'s hands: {rec}. Lock it in",
+    "{name}'s {hero} is {rec}. The one draft decision nobody needs to discuss",
+]
+NEVER_AGAIN = [
+    "{name} on {hero}: {rec}. Ban it yourselves",
+    "{name}'s {hero}: {rec}. Some heroes are a phase. This one should end",
+    "{name} keeps picking {hero} ({rec}). Hope is not a strategy",
+    "{hero} by {name}: {rec}. The enemy sees it in the draft and relaxes",
+]
+COMFORT_BAD = [
+    "comfort pick, uncomfortable results",
+    "picked out of habit, lost out of habit",
+    "the hero {name} goes back to, like an ex",
+]
+BEST_COMBO = [
+    "{combo}: {rec}. Write it down, put it on the fridge",
+    "{combo}: {rec}. Draft this and go make a cup of tea",
+    "{combo}: {rec}. Peak teamwork",
+]
+WORST_COMBO = [
+    "{combo}: {rec}. Never again. Never",
+    "{combo}: {rec}. Two good ideas that cancel out",
+    "{combo}: {rec}. A combo in the sense that a car crash is a combo",
+]
+
+
+def _min_games(recs: list[Rec]) -> int:
+    """3 games when there's enough data, 2 when there isn't."""
+    return 3 if sum(1 for r in recs if r.n >= 3) >= 2 else 2
+
+
+def best_picks(s: Story) -> list[tuple[str, int, Rec]]:
+    out = []
+    for f in s.friends:
+        recs = s.heroes[f.account_id]
+        m = _min_games(list(recs.values()))
+        out += [(f.name, hid, r) for hid, r in recs.items() if r.n >= m]
+    return out
+
+
+def never_again(s: Story) -> tuple[str, int, Rec] | None:
+    bad = [t for t in best_picks(s) if t[2].rate <= 0.34]
+    return min(bad, key=lambda t: (t[2].rate, -t[2].n)) if bad else None
+
+
+def best_pick(s: Story) -> tuple[str, int, Rec] | None:
+    good = [t for t in best_picks(s) if t[2].rate >= 0.6]
+    return max(good, key=lambda t: (t[2].z(s.base), t[2].n)) if good else None
+
+
+def combos(s: Story, heroes: dict[int, str]) -> tuple[tuple[str, Rec] | None, tuple[str, Rec] | None]:
+    rows = [(" + ".join(hero(heroes, h) for h in c), r) for c, r in s.combos.items() if r.n >= 2]
+    best = max((t for t in rows if t[1].rate >= 0.6), key=lambda t: (t[1].rate, t[1].n), default=None)
+    worst = min((t for t in rows if t[1].rate <= 0.34), key=lambda t: (t[1].rate, -t[1].n), default=None)
+    return best, worst
+
+
+def heroes_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
+    lines = []
+    for f in s.friends:
+        recs = s.heroes[f.account_id]
+        m = _min_games(list(recs.values()))
+        enough = [(hid, r) for hid, r in recs.items() if r.n >= m]
+        lines.append(f"<b>{escape(f.name)}</b>")
+        good = sorted((t for t in enough if t[1].rate >= 0.5), key=lambda t: (-t[1].rate, -t[1].n))[:3]
+        if good:
+            lines.append("  ✅ " + " · ".join(f"{hero(heroes, h)} {r}" for h, r in good))
+        most = max(recs.items(), key=lambda t: t[1].n, default=None)
+        if most and most[1].n >= 4:
+            line = f"  🔁 Comfort pick: {hero(heroes, most[0])} ×{most[1].n} ({most[1]})"
+            if most[1].rate < 0.45:
+                line += " — " + say(s, "comfort" + f.name, COMFORT_BAD, name=escape(f.name))
+            lines.append(line)
+        bad = sorted((t for t in enough if t[1].rate <= 0.34), key=lambda t: (t[1].rate, -t[1].n))[:2]
+        if bad:
+            lines.append("  🚫 Never again: " + " · ".join(f"{hero(heroes, h)} {r}" for h, r in bad))
+        if not (good or bad or (most and most[1].n >= 4)):
+            lines.append("  " + say(s, "nohero" + f.name, ["A different hero every game. Impossible to scout, impossible to judge"]))
+    best, worst = combos(s, heroes)
+    if best or worst:
+        lines.append("")
+    if best:
+        lines.append("🧩 " + say(s, "combo+", BEST_COMBO, combo=best[0], rec=str(best[1])))
+    if worst:
+        lines.append("💔 " + say(s, "combo-", WORST_COMBO, combo=worst[0], rec=str(worst[1])))
+    return lines
+
+
+# -- nemesis ----------------------------------------------------------------------
+
+NEMESIS = [
+    "{hero} has your number: {rec}. Ban it, every game, forever",
+    "Enemy picks {hero}, you go {rec}. Might as well type gg in the draft",
+    "{hero} on the other team: {rec}. That's not a hero, that's a nemesis",
+    "{rec} against {hero}. Somewhere, a {hero} player is thanking you for the MMR",
+]
+FREE_WIN = [
+    "{hero} on their team? {rec}. Free MMR",
+    "You eat {hero} for breakfast ({rec})",
+    "{rec} against {hero}. Whoever picks it into you deserves it",
+]
+
+
+def nemesis_rows(s: Story) -> tuple[list[tuple[int, Rec]], list[tuple[int, Rec]]]:
+    m = 4 if sum(1 for _, r in s.nemesis if r.n >= 4) >= 3 else 3
+    rows = [t for t in s.nemesis if t[1].n >= m]
+    worst = sorted((t for t in rows if t[1].rate < 0.4), key=lambda t: (t[1].rate, -t[1].n))[:4]
+    best = sorted((t for t in rows if t[1].rate >= 0.75), key=lambda t: (-t[1].rate, -t[1].n))[:3]
+    return worst, best
+
+
+def nemesis_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
+    worst, best = nemesis_rows(s)
+    if not s.nemesis:
+        return ["OpenDota didn't send the enemy heroes. Try again later."]
+    lines = []
+    if worst:
+        lines.append("<b>Can't beat</b>")
+        lines += [f"  {hero(heroes, h)} {r} ({r.pct}%)" for h, r in worst]
+        h, r = worst[0]
+        lines.append(say(s, "nem", NEMESIS, hero=hero(heroes, h), rec=str(r), pct=r.pct))
+    else:
+        lines.append(say(s, "nem0", ["No enemy hero you can't handle. Annoyingly well-rounded"]))
+    if best:
+        lines += ["", "<b>Free wins</b>"]
+        lines += [f"  {hero(heroes, h)} {r}" for h, r in best]
+        h, r = best[0]
+        lines.append(say(s, "free", FREE_WIN, hero=hero(heroes, h), rec=str(r)))
+    lines += ["", "<i>Ranked and normal games together, 3+ games against the hero.</i>"]
+    return lines
+
+
+# -- how you win, how you lose ---------------------------------------------------
+
+LENGTH_LINES = {
+    ("under 25 min", False): [
+        "When you lose, you lose fast. Stomped, ff, next",
+        "Under 25 minutes is where you get flattened. Rough starts, early gg",
+    ],
+    ("under 25 min", True): [
+        "When it's going well, you end it. Respect",
+        "Fast games are your games. Snowball and leave",
+    ],
+    ("45+ min", False): [
+        "The late game is not your friend. End it or eat it",
+        "Past 45 minutes you fall apart. Their carry is farming, yours is arguing",
+    ],
+    ("45+ min", True): [
+        "Out-late-game everyone. The scaling cores pay off",
+        "Long games are yours. The enemy gets bored, you don't",
+    ],
+}
+SIDE_LINES = [
+    "{good} {grec} vs {bad} {brec}. Pray for {good}",
+    "{grec} as {good}, {brec} as {bad}. The map has favourites",
+]
+SIDE_BOTH_BAD = [
+    "{brec} as {bad}, {grec} as {good}. Bad on both sides of the river, worse on {bad}",
+    "{bad} {brec}, {good} {grec}. No side of the map is safe, but {bad} is a disaster",
+]
+FEEDER = [
+    "{name} dies {w:.1f} times in wins and {l:.1f} in losses. Count {name}'s deaths and you know the result",
+    "{name}: {w:.1f} deaths in wins, {l:.1f} in losses. As {name} goes, so goes the game",
+    "Losses come with an extra {gap:.1f} {name} deaths each. Not a coincidence",
+]
+THROWS = [
+    "Lost from {lead} gold up. Nobody talks about it",
+    "Up {lead} and lost. The ancient was right there",
+    "{lead} gold ahead, then not. Classic",
+]
+COMEBACKS = ["Won from {deficit} gold down. Never ff", "Came back from {deficit} behind. The enemy threw harder"]
+
+
+def length_insight(s: Story) -> tuple[float, str] | None:
+    """The most telling game-length bucket: (strength, text)."""
+    best = None
+    for label, r in s.durations:
+        if r.n < 4:
+            continue
+        z = r.z(s.base)
+        if best is None or abs(z) > abs(best[0]):
+            best = (z, label, r)
+    if not best or abs(best[0]) < 0.8:
+        return None
+    z, label, r = best
+    lines = LENGTH_LINES.get((label, z > 0)) or (
+        ["That's where you win"] if z > 0 else ["That's where it goes wrong"]
+    )
+    return abs(z), f"{label.capitalize()}: {r} ({r.pct}%). " + say(s, "len", lines)
+
+
+def side_insight(s: Story) -> tuple[float, str] | None:
+    rad, dire = s.sides["Radiant"], s.sides["Dire"]
+    if rad.n < 6 or dire.n < 6 or abs(rad.pct - dire.pct) < 12:
+        return None
+    good, bad = ("Radiant", "Dire") if rad.rate > dire.rate else ("Dire", "Radiant")
+    g, b = s.sides[good], s.sides[bad]
+    lines = SIDE_LINES if g.pct >= 50 else SIDE_BOTH_BAD
+    return abs(g.z(s.base)) + abs(b.z(s.base)), say(s, "side", lines, good=good, bad=bad, grec=str(g), brec=str(b))
+
+
+def feeder(s: Story) -> tuple[str, float, float] | None:
+    if len(s.games) < 6:
+        return None
+    rows = [(f.name, *s.feeders[f.account_id]) for f in s.friends]
+    name, w, lo = max(rows, key=lambda t: t[2] - t[1])
+    return (name, w, lo) if lo - w >= 2 else None
+
+
+def winlose_chapter(s: Story) -> list[str]:
+    lines = ["⏱ " + " · ".join(f"{label} {r}" for label, r in s.durations if r.n)]
+    ins = length_insight(s)
+    if ins:
+        lines.append("   " + ins[1])
+    rad, dire = s.sides["Radiant"], s.sides["Dire"]
+    lines.append(f"🌗 Radiant {rad} · Dire {dire}")
+    side = side_insight(s)
+    if side:
+        lines.append("   " + side[1])
+    lines.append(f"💀 Deaths between {you(len(s.friends))}: {s.deaths['wins']:.0f} in wins, {s.deaths['losses']:.0f} in losses")
+    fd = feeder(s)
+    if fd:
+        name, w, lo = fd
+        lines.append("   " + say(s, "feed", FEEDER, name=escape(name), w=w, l=lo, gap=lo - w))
+    if s.gold_games >= 5:
+        lines.append(
+            f"📉 Lost from {k(8000)}+ gold up: {len(s.throws)} · won from {k(8000)}+ down: {len(s.comebacks)} "
+            f"<i>(last {s.gold_games} parsed games)</i>"
+        )
+        if s.throws:
+            mid, lead = s.throws[0]
+            lines.append(f"   {say(s, 'throw', THROWS, lead=k(lead))} (<code>{mid}</code>)")
+        if s.comebacks:
+            mid, deficit = s.comebacks[0]
+            lines.append(f"   {say(s, 'comeback', COMEBACKS, deficit=k(deficit))} (<code>{mid}</code>)")
+    return lines
+
+
+# -- who carries who -------------------------------------------------------------
+
+CARRY_BIG = [
+    "{c} averages {a}, {p} {b}. {c} has been doing the carrying",
+    "{c} drives, {p} sits in the back asking if we're there yet ({a} vs {b} average)",
+    "{p} averages {b} next to {c}'s {a}. That's not teamwork, that's a carry and a backpack",
+]
+CARRY_SMALL = [
+    "{c} edges it ({a} vs {b}). Not quite carrying, more like holding the bags",
+    "{c} slightly ahead ({a} vs {b}). Close enough to argue about forever",
+]
+CARRY_EVEN = [
+    "Averages within {gap} points. Equally responsible for everything, good and bad",
+    "Dead even on average. Nobody gets to blame anybody. (You will anyway)",
+]
+DEPENDS = [
+    "When {x} plays well you go {good}; when {x} doesn't, {bad}. The whole team runs on {x}'s mood",
+    "Your results follow {x}: {good} when {x} turns up, {bad} when {x} doesn't",
+    "{x} decides the game: {good} with a good {x}, {bad} with a bad one",
+]
+
+
+def carry_order(s: Story):
+    cs = [c for c in s.carries.values() if c.scores]
+    return sorted(cs, key=lambda c: -c.avg)
+
+
+def carry_verdict(s: Story) -> str | None:
+    cs = carry_order(s)
+    if s.rated < 5 or len(cs) < 2:
+        return None
+    c, p = cs[0], cs[-1]
+    gap = c.avg - p.avg
+    v = {"c": escape(c.name), "p": escape(p.name), "a": round(c.avg), "b": round(p.avg), "gap": round(gap)}
+    if gap >= 8:
+        return say(s, "carry", CARRY_BIG, **v)
+    if gap >= 3:
+        return say(s, "carry", CARRY_SMALL, **v)
+    return say(s, "carry", CARRY_EVEN, **v)
+
+
+def dependency(s: Story) -> str | None:
+    best = None
+    for c in s.carries.values():
+        if c.good.n >= 3 and c.bad.n >= 3:
+            gap = c.good.rate - c.bad.rate
+            if best is None or gap > best[0]:
+                best = (gap, c)
+    if not best or best[0] < 0.3:
+        return None
+    c = best[1]
+    return say(s, "dep", DEPENDS, x=escape(c.name), good=str(c.good), bad=str(c.bad))
+
+
+def carries_chapter(s: Story) -> list[str]:
+    if s.rated < 3:
+        return ["Not enough rated games together yet."]
+    lines = [f"<i>Last {s.rated} games together, rated like /last ({s.rated_wins}–{s.rated - s.rated_wins}).</i>", ""]
+    for c in carry_order(s):
+        bits = [f"avg <b>{round(c.avg)}</b>", f"best of you {c.top}×"]
+        if c.win_scores and c.loss_scores:
+            bits.append(f"{round(sum(c.win_scores) / len(c.win_scores))} in wins, {round(sum(c.loss_scores) / len(c.loss_scores))} in losses")
+        if c.mvp:
+            bits.append(f"⭐ MVP {c.mvp}×")
+        if c.threw:
+            bits.append(f"💀 Threw? {c.threw}×")
+        if c.carried:
+            bits.append(f"🎒 got carried {c.carried}×")
+        lines.append(f"<b>{escape(c.name)}</b>: " + " · ".join(bits))
+    lines.append("")
+    for line in (carry_verdict(s), dependency(s)):
+        if line:
+            lines.append(line)
+    return lines
+
+
+# -- streaks and cursed nights ---------------------------------------------------
+
+WIN_RUN = ["Unstoppable, briefly", "The good old days", "Peak. It's been downhill since, probably"]
+LOSS_RUN = [
+    "{n} straight. Nobody suggested stopping. Nobody",
+    "{n} in a row. At some point that's a lifestyle",
+    "{n} losses back to back. The queue button needs a cooldown",
+]
+NOW_WIN = ["Don't change anything", "Ride it", "Nobody say the word 'streak' in voice"]
+NOW_LOSS = ["Maybe tonight's a movie night", "Take a break. Or don't, and come back here", "It can only get better. (It can get worse)"]
+BEST_NIGHT = ["Should've framed it", "The night everyone still brings up", "Couldn't miss"]
+WORST_NIGHT = [
+    "Nobody said 'last game' and meant it",
+    "The night that shall not be named",
+    "Every game, 'this one we win'. Every game, no",
+]
+TILT_BAD = [
+    "That's tilt. After two losses, go to bed",
+    "Two losses in a row and you queue angrier, not better",
+    "The third game after two losses is a donation",
+]
+TILT_GOOD = ["Unusually mentally stable", "Losing twice makes you try harder. Should lose twice more often"]
+TILT_SAME = ["Not tilted, just stubborn", "No tilt. No improvement either"]
+LATE_BAD = ["'One more' is a lie", "The late-night games are where the MMR goes to die", "Know when to stop. You don't"]
+LATE_GOOD = ["Slow starters. You warm up by game four", "The real game starts after three warm-ups"]
+DAYPART_LINES = {
+    ("after midnight", False): ["Nothing good happens after midnight, especially in Dota", "Go to sleep. The ladder will be there tomorrow"],
+    ("after midnight", True): ["Night owls. The ladder is softer at 2 a.m.", "Everyone else is asleep and it shows"],
+    ("in the morning", True): ["Morning Dota hits different. Fresh minds, fresh MMR"],
+    ("in the morning", False): ["Morning Dota is a bad idea. Coffee first"],
+}
+
+
+def nights(s: Story):
+    real = [x for x in s.sessions if x.rec.n >= 3]
+    if not real:
+        return None, None
+    best = max(real, key=lambda x: (x.rec.w - x.rec.l, x.rec.w))
+    worst = min(real, key=lambda x: (x.rec.w - x.rec.l, -x.rec.l))
+    return (best if best.rec.w > best.rec.l else None), (worst if worst.rec.l > worst.rec.w else None)
+
+
+def tilt(s: Story) -> tuple[float, str] | None:
+    r = s.after_two_losses
+    if r.n < 5:
+        return None
+    diff = r.pct - s.record.pct
+    lines = TILT_BAD if diff <= -8 else TILT_GOOD if diff >= 8 else TILT_SAME
+    return abs(r.z(s.base)), f"After two losses in a row, the next game: {r} ({r.pct}%). " + say(s, "tilt", lines)
+
+
+def late_insight(s: Story) -> tuple[float, str] | None:
+    late, early = s.late, s.early
+    if late.n < 5 or early.n < 5 or abs(late.pct - early.pct) < 8:
+        return None
+    lines = LATE_BAD if late.rate < early.rate else LATE_GOOD
+    return abs(late.z(s.base)), f"Game 4+ of a night: {late} ({late.pct}%), games 1–3: {early} ({early.pct}%). " + say(s, "late", lines)
+
+
+def daypart_insight(s: Story) -> tuple[float, str] | None:
+    rows = [(label, r) for label, r in s.dayparts if r.n >= 5]
+    if not rows:
+        return None
+    label, r = max(rows, key=lambda t: abs(t[1].z(s.base)))
+    z = r.z(s.base)
+    if abs(z) < 1.0:
+        return None
+    lines = DAYPART_LINES.get((label, z > 0), ["Your time to play" if z > 0 else "Maybe don't play then"])
+    return abs(z), f"{label.capitalize()}: {r} ({r.pct}%). " + say(s, "part", lines)
+
+
+def weekday_line(s: Story) -> str | None:
+    rows = [(d, r) for d, r in s.weekdays if r.n >= 5]
+    if len(rows) < 2:
+        return None
+    best = max(rows, key=lambda t: (t[1].rate, t[1].n))
+    worst = min(rows, key=lambda t: (t[1].rate, -t[1].n))
+    if best[1].pct - worst[1].pct < 15:
+        return None
+    return f"📅 Best day: {best[0]} {best[1]} · worst: {worst[0]} {worst[1]}. <i>{worst[0]} are cursed.</i>"
+
+
+def streaks_chapter(s: Story) -> list[str]:
+    lines = []
+    if s.win_streak.n >= 3:
+        w = s.win_streak
+        lines.append(f"🔥 Best run: {w.n} wins in a row ({span(w.start, w.end)}). " + say(s, "wrun", WIN_RUN))
+    if s.loss_streak.n >= 3:
+        lo = s.loss_streak
+        lines.append(f"🧊 Worst run: {lo.n} losses in a row ({span(lo.start, lo.end)}). " + say(s, "lrun", LOSS_RUN, n=lo.n))
+    if s.current and s.current[1] >= 2:
+        won, n = s.current
+        if won:
+            lines.append(f"📈 Right now: won the last {n}. " + say(s, "now", NOW_WIN))
+        else:
+            lines.append(f"📉 Right now: lost the last {n}. " + say(s, "now", NOW_LOSS))
+    best, worst = nights(s)
+    if best or worst:
+        lines.append("")
+    if best:
+        lines.append(f"🌙 Best night: {day(best.start)}, {best.rec}. " + say(s, "bnight", BEST_NIGHT))
+    if worst:
+        lines.append(f"⚰️ Worst night: {day(worst.start)}, {worst.rec}. " + say(s, "wnight", WORST_NIGHT))
+    extra = [(icon, x) for icon, x in (("🧂", tilt(s)), ("🕓", late_insight(s)), ("🌃", daypart_insight(s))) if x]
+    if extra:
+        lines.append("")
+        lines += [f"{icon} {x[1]}" for icon, x in extra]
+    wd = weekday_line(s)
+    if wd:
+        lines.append(wd)
+    if not lines:
+        lines.append(say(s, "nostreak", ["Not enough games for a streak. Play more. (Don't)"]))
+    return lines
+
+
+# -- rivalry ---------------------------------------------------------------------
+
+NEVER_MET = [
+    "Never on opposite teams in {days}. Too scared to find out who's actually better",
+    "Zero games against each other. The rivalry lives entirely in the group chat",
+    "No games against each other, so every 'I'm better than you' is still unproven. You both like it that way",
+    "You've never queued into each other. Cowards, or friends. Hard to tell",
+]
+OWNS = [
+    "{a} owns {b}. Bring it up at every opportunity",
+    "{a} wins this one. {b} will say the teammates were the difference",
+]
+EVEN_RIVALRY = ["Dead even. The tiebreaker will be decided in voice chat, loudly"]
+
+
+def rivalry_chapter(s: Story) -> list[str]:
+    lines = []
+    for a, b, r in s.rivalry:
+        an, bn = escape(a.name), escape(b.name)
+        if not r.n:
+            lines.append(f"<b>{an}</b> vs <b>{bn}</b>: " + say(s, "riv" + a.name + b.name, NEVER_MET, days="6 months"))
+            continue
+        lines.append(f"<b>{an}</b> {r.w}–{r.l} <b>{bn}</b> (on opposite teams)")
+        if r.w != r.l:
+            win, lose = (an, bn) if r.w > r.l else (bn, an)
+            lines.append("   " + say(s, "riv" + a.name + b.name, OWNS, a=win, b=lose))
+        else:
+            lines.append("   " + say(s, "riv" + a.name + b.name, EVEN_RIVALRY))
+    return lines
+
+
+# -- cards ----------------------------------------------------------------------
+
+
+def header(s: Story) -> list[str]:
+    r = s.record
+    return [
+        f"📖 {names(s)} · last {DAYS // 30} months",
+        f"{r.n} games together ({round(s.hours)} hours of your lives) · <b>{r}</b> ({r.pct}%)",
+    ]
+
+
+def too_few(s: Story) -> str:
+    if not s.games:
+        line = pick(
+            [
+                "Not a single game together in {days}. Is this even a friendship?",
+                "Zero games together in {days}. You just talk about Dota, don't you",
+            ],
+            *s.names,
+        ).format(days="6 months")
+        return f"📖 {names(s)}\n\n{line}\n\n<i>Games count when you're all on the same team. Is Expose Public Match Data on for everyone?</i>"
+    r = s.record
+    return f"📖 {names(s)}\n\nOnly {r.n} game{'s' if r.n > 1 else ''} together in 6 months ({r}). Not enough for a story yet. Queue up."
+
+
+def story(s: Story, heroes: dict[int, str]) -> str:
+    """The front page: the record and the most telling line from each chapter."""
+    if s.record.n < MIN_GAMES:
+        return too_few(s)
+    lines = header(s) + [record_line(s), ""]
+
+    tv = together_verdict(s)
+    if tv:
+        apart = " · ".join(f"{escape(f.name)} {s.apart[f.account_id].pct}%" for f in s.friends if s.apart[f.account_id].n)
+        lines.append(f"🤝 Apart: {apart}. {tv}")
+    cv = carry_verdict(s)
+    if cv:
+        lines.append(f"🎒 {cv}")
+    bp = best_pick(s)
+    if bp:
+        lines.append("🦸 " + say(s, "bp", BEST_PICK, name=escape(bp[0]), hero=hero(heroes, bp[1]), rec=str(bp[2])))
+    na = never_again(s)
+    if na:
+        lines.append("🚫 " + say(s, "na", NEVER_AGAIN, name=escape(na[0]), hero=hero(heroes, na[1]), rec=str(na[2])))
+    worst, _ = nemesis_rows(s)
+    if worst:
+        h, r = worst[0]
+        lines.append("😈 " + say(s, "nem", NEMESIS, hero=hero(heroes, h), rec=str(r), pct=r.pct))
+    ins = [x for x in (length_insight(s), side_insight(s), tilt(s), late_insight(s), daypart_insight(s)) if x and x[0] >= 1.0]
+    if ins:
+        lines.append("⚖️ " + max(ins, key=lambda x: x[0])[1])
+    lo = s.loss_streak
+    if lo.n >= 4:
+        lines.append(f"🧊 Worst run: {lo.n} losses in a row ({span(lo.start, lo.end)}). " + say(s, "lrun", LOSS_RUN, n=lo.n))
+    elif s.win_streak.n >= 4:
+        w = s.win_streak
+        lines.append(f"🔥 Best run: {w.n} wins in a row ({span(w.start, w.end)}). " + say(s, "wrun", WIN_RUN))
+    lines += ["", "<i>Tap a chapter for the full story.</i>"]
+    return "\n".join(lines)
+
+
+def chapter(s: Story, key: str, heroes: dict[int, str]) -> str:
+    if s.record.n < MIN_GAMES:
+        return too_few(s)
+    title = dict(CHAPTERS).get(key, "")
+    if key == "h":
+        body = heroes_chapter(s, heroes)
+    elif key == "n":
+        body = nemesis_chapter(s, heroes)
+    elif key == "w":
+        body = winlose_chapter(s)
+    elif key == "t":
+        r = s.record
+        body = [f"Together: <b>{r}</b> ({r.pct}%)"]
+        ju = s.just_us
+        apart = [f"{escape(f.name)} {s.apart[f.account_id]} ({s.apart[f.account_id].pct}%)" for f in s.friends if s.apart[f.account_id].n]
+        if apart:
+            body.append("Apart: " + " · ".join(apart))
+        tv = together_verdict(s)
+        if tv:
+            body.append(tv)
+        if s.plus:
+            line = f"Just {you(len(s.friends))}: {ju} ({ju.pct}%)"
+            if ju.n >= 8 and ju.pct <= r.pct - 8:
+                line += " — " + say(s, "just", JUST_BAD)
+            elif ju.n >= 8 and ju.pct >= r.pct + 8:
+                line += " — " + say(s, "just", JUST_GOOD)
+            body += ["", line]
+            body += [plus_line(s, name, r) for name, r in sorted(s.plus.items(), key=lambda t: -t[1].n)]
+    elif key == "c":
+        body = carries_chapter(s)
+    elif key == "s":
+        body = streaks_chapter(s)
+    elif key == "r":
+        body = rivalry_chapter(s)
+    else:
+        return story(s, heroes)
+    return "\n".join([f"<b>{title}</b> · {names(s)}", ""] + body)
+
+
+# -- pairs (/us with one name or none) --------------------------------------------
+
+BEST_DUO = ["The squad's best duo. Queue together, always", "The partnership that actually works", "Certified duo. Frame it"]
+WORST_DUO = [
+    "Worst duo in the squad. Some friendships are better off-line",
+    "Queue separately. For everyone's sake",
+    "The partnership that shouldn't be",
+]
+
+
+def pairs_card(rows, focus: str | None = None) -> str:
+    """rows: [(Friend, Friend, Rec)] with enough games, best first (see sort_pairs)."""
+    if not rows:
+        return "Not enough games together to compare. Is Expose Public Match Data on?"
+    title = f"🤝 <b>{escape(focus)}'s duo partners</b>" if focus else "🤝 <b>Best and worst duos</b>"
+    lines = [title + " · last 6 months, same team", ""]
+    for a, b, r in rows:
+        who = escape(b.name if focus and a.name == focus else a.name if focus else f"{a.name} + {b.name}")
+        lines.append(f"{who}: {r} ({r.pct}%) · {r.n} games")
+    if len(rows) >= 2:
+        best, worst = rows[0], rows[-1]
+        seed = [focus or "", len(rows), best[2].n]
+        bn = escape(f"{best[0].name} + {best[1].name}")
+        wn = escape(f"{worst[0].name} + {worst[1].name}")
+        lines += ["", f"🏆 {bn}: <i>{pick(BEST_DUO, *seed)}</i>", f"🗑 {wn}: <i>{pick(WORST_DUO, *seed)}</i>"]
+    lines += ["", "<i>Tap a pair for the full story, or try</i> <code>/us nick mic</code>"]
+    return "\n".join(lines)
+
+
+def sort_pairs(rows, min_games: int):
+    """Pairs with enough games, best win rate first."""
+    return sorted((t for t in rows if t[2].n >= min_games), key=lambda t: (-t[2].rate, -t[2].n))
