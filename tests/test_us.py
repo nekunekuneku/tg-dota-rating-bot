@@ -213,3 +213,87 @@ def test_us_command_and_chapter_buttons(tmp_path):
             await db.close()
 
     asyncio.run(go())
+
+
+# -- headline stats --------------------------------------------------------------
+
+
+def test_when_x_does_y():
+    s = story_for()
+    rec = {(n, label): str(r) for n, label, r in s.conditions}
+    assert rec[("Ann", "dies 3 times or fewer")] == "7–0"  # Ann dies 3 in wins, 9 in losses
+    assert ("Ann", "dies 10+ times") not in rec
+    lines = [t for _, t in us_text.conditions(s)]
+    assert any("When Ann dies 3 times or fewer, you're 7–0" in t for t in lines)
+
+
+def test_bench_hero_and_drought():
+    s = story_for()
+    s.heroes[1] = {1: us.Rec(2, 5), 2: us.Rec(3, 0)}
+    (spam, sr), (gem, gr) = us_text.bench(s, 1)
+    assert (spam, gem) == (1, 2)
+    p = s.profiles[1]
+    p.drought = (3, int(s.now) - 10 * 86400, 7)
+    assert "Last Hero3 win: 10 days ago, 7 Hero3 losses since" in us_text.drought_line(s, 1, HEROES)
+    p.drought = (4, None, 5)
+    assert "0–5 on Hero4" in us_text.drought_line(s, 1, HEROES)
+
+
+def test_robbed_passenger_and_awards():
+    s = story_for()
+    a, b = s.carries[1], s.carries[2]
+    a.robbed, b.passenger = 3, 2
+    for c, deaths, gpm in ((a, 9, 300), (b, 2, 600)):
+        for _ in range(3):
+            c.scores.append(50)
+            c.add_stat("deaths", deaths)
+            c.add_stat("gpm", gpm)
+    s.rated = 3
+    text = plain("\n".join(us_text.carries_chapter(s)))
+    assert "Robbed: Ann lost 3 games" in text and "Passenger: Bob won 2 games" in text
+    got = plain("\n".join(us_text.awards(s)))
+    assert "Grey Screen Enthusiast: Ann, 9.0 deaths a game" in got and "Farmville: Bob, 600 GPM" in got
+
+
+def test_personal_award_lines_and_no_repeats():
+    mic = Friend(55636689, "Mic")
+    s = story_for((A, B))
+    s.carries = {mic.account_id: us.Carry("Mic"), 2: us.Carry("Bob")}
+    for c, gpm in ((s.carries[mic.account_id], 700), (s.carries[2], 300)):
+        for _ in range(3):
+            for key in ("gpm", "kills", "assists", "dmg"):
+                c.add_stat(key, gpm)
+    got = plain("\n".join(us_text.awards(s)))
+    assert "Farmville: Mic" in got and ("small camp" in got.split("Farmville")[1].split("\n")[0])
+    anys = [x for x in us_text.PERSONAL_AWARDS[mic.account_id]["any"] if x in got]
+    assert len(anys) <= 1  # the catch-all personal line shows up once at most
+
+
+def test_player_types_are_different_where_possible():
+    s = story_for()
+    for p in s.profiles.values():
+        p.kills, p.deaths, p.assists, p.per_session, p.heroes = 12, 1, 1, 1, {}  # both clear "main characters"
+        p.midnight = us.Rec()
+    s.profiles[2].deaths = 7  # Bob is nearly a donor (7 of 7.5)
+    types = dict(us_text.player_types(s))
+    assert types == {1: "main", 2: "donor"}  # Bob gets the near miss, not a second "main"
+    assert "is <b>The" in us_text.type_line(s, 1, types[1], HEROES)
+
+
+def test_form_and_prediction():
+    s = story_for()
+    s.profiles[1].form = (us.Rec(8, 2), us.Rec(2, 8))
+    s.profiles[2].form = (us.Rec(2, 8), us.Rec(8, 2))
+    text = plain("\n".join(us_text.form_lines(s)))
+    assert "Ann 80% → 20%" in text and ("swapped places" in text or "passing the torch" in text)
+    # Right after the last game of a night with 2 losses at the end, the tilt counts
+    last = s.games[0]
+    p = us.predict(s, now=last.start + last.duration + 600)
+    assert p.nth == 7 and p.losses == 0 and 3 <= p.pct <= 97
+    for g in s.games[:2]:
+        g.won = False
+    p = us.predict(s, now=last.start + last.duration + 600)
+    assert p.losses == 3 and "the tilt hurts" in p.reasons  # the game before those two was a loss too
+    assert "🔮 Queue now" in us_text.prediction_line(s)
+    p = us.predict(s, now=last.start + 30 * 86400)  # a new night
+    assert p.nth == 1 and p.losses == 0

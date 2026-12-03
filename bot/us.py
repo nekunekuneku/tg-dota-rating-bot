@@ -32,6 +32,19 @@ RATE_MAX = 30  # newest games together that get fully rated (who carries who)
 SESSION_GAP = 3 * 3600  # games closer than this are the same night
 MEMO_FOR = 10 * 60
 THROW_LEAD = 8000  # lost after leading by this much (gold) = threw it
+ROBBED = 65  # lost despite scoring this much
+PASSENGER = 35  # won despite scoring under this
+FORM_SPLIT = 90 * 86400  # "form": the last 3 months against the 3 before
+TURBO = 23
+
+# "When Nick dies 10+ times, you're 3–11": what each friend does, and how it goes
+CONDITIONS = [
+    ("goes 10+ kills", lambda k, d, a: k >= 10),
+    ("goes kill-less", lambda k, d, a: k == 0),
+    ("dies 10+ times", lambda k, d, a: d >= 10),
+    ("dies 3 times or fewer", lambda k, d, a: d <= 3),
+    ("gets 20+ assists", lambda k, d, a: a >= 20),
+]
 
 TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Singapore"))
 
@@ -42,6 +55,7 @@ MIN_DURATION = 8 * 60  # remakes
 
 DURATIONS = [(25, "under 25 min"), (35, "25–35 min"), (45, "35–45 min"), (10**6, "45+ min")]
 DAYPARTS = [(6, "after midnight"), (12, "in the morning"), (18, "in the afternoon"), (24, "in the evening")]
+DAYPART_NAMES = ["late nights", "mornings", "afternoons", "evenings"]
 WEEKDAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
 
 
@@ -93,6 +107,7 @@ class Game:
     heroes: dict[int, int]  # account -> hero
     deaths: dict[int, int]
     kills: dict[int, int]
+    assists: dict[int, int]
     extra: list[int]  # other friends from the list on our side
 
 
@@ -124,10 +139,46 @@ class Carry:
     carried: int = 0  # "Got carried" verdict
     good: Rec = field(default_factory=Rec)  # games where they scored 60+
     bad: Rec = field(default_factory=Rec)  # games where they scored under 40
+    robbed: int = 0  # lost while scoring ROBBED+
+    passenger: int = 0  # won while scoring under PASSENGER
+    stats: dict[str, list[float]] = field(default_factory=dict)  # raw per-game numbers for the awards
+
+    def add_stat(self, key: str, value) -> None:
+        if value is not None:
+            self.stats.setdefault(key, []).append(float(value))
+
+    def mean(self, key: str, min_games: int = 3) -> float | None:
+        xs = self.stats.get(key) or []
+        return sum(xs) / len(xs) if len(xs) >= min_games else None
 
     @property
     def avg(self) -> float:
         return sum(self.scores) / len(self.scores) if self.scores else 0.0
+
+
+@dataclass
+class Profile:
+    """One friend over all their games in the period (not only the ones together)."""
+
+    name: str
+    n: int = 0
+    heroes: dict[int, int] = field(default_factory=dict)  # hero -> games (no Ability Draft)
+    kills: float = 0.0
+    deaths: float = 0.0
+    assists: float = 0.0
+    midnight: Rec = field(default_factory=Rec)  # games started between midnight and 6am
+    ad: int = 0  # Ability Draft games
+    turbo: int = 0
+    per_session: float = 0.0  # games per night
+    form: tuple[Rec, Rec] = field(default_factory=lambda: (Rec(), Rec()))  # before / after FORM_SPLIT
+    drought: tuple[int, int | None, int] | None = None  # (hero, last win time or None, games on it since)
+
+    @property
+    def distinct(self) -> int:
+        return len(self.heroes)
+
+    def top(self, k: int = 3) -> list[tuple[int, int]]:
+        return sorted(self.heroes.items(), key=lambda t: -t[1])[:k]
 
 
 @dataclass
@@ -163,6 +214,11 @@ class Story:
     throws: list[tuple[int, int]]  # (match id, biggest lead in gold) for games lost from far ahead
     comebacks: list[tuple[int, int]]  # (match id, biggest deficit)
     gold_games: int  # rated games with a gold graph (parsed)
+    conditions: list[tuple[str, str, Rec]] = field(default_factory=list)  # (name, "dies 10+ times", record)
+    profiles: dict[int, Profile] = field(default_factory=dict)
+    form: tuple[Rec, Rec] = field(default_factory=lambda: (Rec(), Rec()))  # together, before / after FORM_SPLIT
+    split_at: int = 0
+    now: float = 0.0
 
     @property
     def names(self) -> list[str]:
@@ -227,6 +283,7 @@ def together(named: list[Friend], roster: list[Friend], by: dict[int, dict[int, 
                 heroes={f.account_id: x.get("hero_id") or 0 for f, x in zip(named, rows)},
                 deaths={f.account_id: x.get("deaths") or 0 for f, x in zip(named, rows)},
                 kills={f.account_id: x.get("kills") or 0 for f, x in zip(named, rows)},
+                assists={f.account_id: x.get("assists") or 0 for f, x in zip(named, rows)},
                 extra=extra,
             )
         )
@@ -256,7 +313,59 @@ def local(ts: int) -> datetime:
 # -- analysis ------------------------------------------------------------------
 
 
-def analyze(named: list[Friend], roster: list[Friend], by: dict[int, dict[int, dict]], games: list[Game]) -> Story:
+def sessions_of(starts: list[tuple[int, int]]) -> list[int]:
+    """[(start, duration)] oldest first -> games per night."""
+    out, prev_end = [], None
+    for start, dur in starts:
+        if prev_end is None or start - prev_end > SESSION_GAP:
+            out.append(0)
+        out[-1] += 1
+        prev_end = start + dur
+    return out
+
+
+def profile(name: str, rows: dict[int, dict], now: float) -> Profile:
+    p = Profile(name)
+    chrono = sorted(rows.values(), key=lambda r: r.get("start_time") or 0)
+    p.n = len(chrono)
+    if not chrono:
+        return p
+    split = now - FORM_SPLIT
+    last_win: dict[int, int] = {}
+    since: dict[int, int] = {}
+    for r in chrono:
+        won = r["radiant_win"] == radiant(r)
+        start = r.get("start_time") or 0
+        mode = r.get("game_mode")
+        p.kills += r.get("kills") or 0
+        p.deaths += r.get("deaths") or 0
+        p.assists += r.get("assists") or 0
+        if local(start).hour < 6:
+            p.midnight.add(won)
+        p.ad += mode == ABILITY_DRAFT
+        p.turbo += mode == TURBO
+        p.form[0 if start < split else 1].add(won)
+        hero = r.get("hero_id") or 0
+        if mode != ABILITY_DRAFT and hero:
+            p.heroes[hero] = p.heroes.get(hero, 0) + 1
+            if won:
+                last_win[hero], since[hero] = start, 0
+            else:
+                since[hero] = since.get(hero, 0) + 1
+    p.kills, p.deaths, p.assists = p.kills / p.n, p.deaths / p.n, p.assists / p.n
+    nights = sessions_of([(r.get("start_time") or 0, r.get("duration") or 0) for r in chrono])
+    p.per_session = p.n / len(nights)
+    # The longest drought: most games on a hero since its last win (or ever, in the period)
+    dry = [(h, last_win.get(h), n) for h, n in since.items() if n >= (5 if h in last_win else 4)]
+    if dry:
+        p.drought = max(dry, key=lambda t: t[2])
+    return p
+
+
+def analyze(
+    named: list[Friend], roster: list[Friend], by: dict[int, dict[int, dict]], games: list[Game], now: float | None = None
+) -> Story:
+    now = time.time() if now is None else now
     ids = [f.account_id for f in named]
     record = Rec()
     for g in games:
@@ -389,6 +498,17 @@ def analyze(named: list[Friend], roster: list[Friend], by: dict[int, dict[int, d
         weekdays=weekdays,
         dayparts=dayparts,
         rivalry=rivalry,
+        conditions=[
+            (f.name, label, rec)
+            for f in named
+            for label, test in CONDITIONS
+            for rec in [_record(g.won for g in games if test(g.kills[f.account_id], g.deaths[f.account_id], g.assists[f.account_id]))]
+            if rec.n
+        ],
+        profiles={f.account_id: profile(f.name, by.get(f.account_id, {}), now) for f in named},
+        form=(_record(g.won for g in games if g.start < now - FORM_SPLIT), _record(g.won for g in games if g.start >= now - FORM_SPLIT)),
+        split_at=int(now - FORM_SPLIT),
+        now=now,
         carries={f.account_id: Carry(f.name) for f in named},
         rated=0,
         rated_wins=0,
@@ -396,6 +516,13 @@ def analyze(named: list[Friend], roster: list[Friend], by: dict[int, dict[int, d
         comebacks=[],
         gold_games=0,
     )
+
+
+def _record(results) -> Rec:
+    r = Rec()
+    for won in results:
+        r.add(won)
+    return r
 
 
 def add_ratings(story: Story, matches: list[dict]) -> None:
@@ -428,6 +555,21 @@ def add_ratings(story: Story, matches: list[dict]) -> None:
                 c.good.add(won)
             elif p.score < 40:
                 c.bad.add(won)
+            c.robbed += not won and p.score >= ROBBED
+            c.passenger += won and p.score < PASSENGER
+            rp = next((x for x in raw.get("players") or [] if x.get("account_id") == p.account_id), {})
+            mins = max(1.0, (raw.get("duration") or 0) / 60)
+            c.add_stat("deaths", rp.get("deaths"))
+            c.add_stat("kills", rp.get("kills"))
+            c.add_stat("assists", rp.get("assists"))
+            c.add_stat("gpm", rp.get("gold_per_min"))
+            if rp.get("hero_damage") is not None:
+                c.add_stat("dmg", rp["hero_damage"] / mins)
+            c.add_stat("heal", rp.get("hero_healing"))
+            if p.position <= 3:
+                c.add_stat("td", rp.get("tower_damage"))
+            if rp.get("obs_placed") is not None:
+                c.add_stat("wards", (rp.get("obs_placed") or 0) + (rp.get("sen_placed") or 0))
         adv = raw.get("radiant_gold_adv")
         if adv and m.match_id in side_of:
             story.gold_games += 1
@@ -488,3 +630,58 @@ async def build(od: OpenDota, named: list[Friend], roster: list[Friend], progres
 async def pairs(od: OpenDota, roster: list[Friend]) -> list[tuple[Friend, Friend, Rec]]:
     """Every pair's record together over the period (for /us without names)."""
     return pair_records(roster, index(await gather_lists(od, roster)))
+
+
+# -- "the bot predicts" ----------------------------------------------------------
+
+SHRINK = 10  # pretend each split has this many extra games at the overall win rate
+
+
+@dataclass
+class Prediction:
+    pct: int
+    when: str  # "Wed 9pm"
+    nth: int  # which game of the night this would be
+    losses: int  # losses in a row so far tonight
+    reasons: list[str]  # what moved it, e.g. "Thursdays help", "game 4+ hurts"
+
+
+def _logit(p: float) -> float:
+    p = min(max(p, 0.02), 0.98)
+    return math.log(p / (1 - p))
+
+
+def predict(s: Story, now: float | None = None) -> Prediction:
+    """Win chance if they queue right now, from how they do at this time, on this day, this deep into a night."""
+    now = s.now if now is None else now
+    t = local(int(now))
+    base = s.record.rate
+    nth, losses = 1, 0
+    last = s.games[0] if s.games else None
+    if last and now - (last.start + last.duration) <= SESSION_GAP and s.sessions:
+        nth = s.sessions[-1].rec.n + 1
+        for g in s.games:  # newest first; tonight's losing run
+            if g.won or g.start < s.sessions[-1].start:
+                break
+            losses += 1
+    part = next(i for i, (limit, _) in enumerate(DAYPARTS) if t.hour < limit)
+    splits = [
+        (s.dayparts[part][1], DAYPART_NAMES[part]),
+        (s.weekdays[t.weekday()][1], WEEKDAYS[t.weekday()]),
+    ]
+    if nth >= 4:
+        splits.append((s.late, "game 4+"))
+    if losses >= 2:
+        splits.append((s.after_two_losses, "the tilt"))
+    score = _logit(base)
+    reasons = []
+    for rec, why in splits:
+        p = (rec.w + SHRINK * base) / (rec.n + SHRINK)
+        shift = _logit(p) - _logit(base)
+        score += shift
+        if abs(shift) >= 0.15:
+            plural = why.endswith("s") and why != "the tilt"
+            reasons.append(f"{why} {('help' if plural else 'helps') if shift > 0 else ('hurt' if plural else 'hurts')}")
+    pct = round(100 / (1 + math.exp(-score)))
+    hour = f"{t.hour % 12 or 12}{'am' if t.hour < 12 else 'pm'}"
+    return Prediction(min(max(pct, 3), 97), f"{t:%a} {hour}", nth, losses, reasons)

@@ -109,7 +109,7 @@ def kb_story(svc: Service, who: list[Friend], current: str = "o") -> InlineKeybo
     buttons = [btn(("· " if key == current else "") + label, f"u:{ids}:{key}") for key, label in us_text.CHAPTERS]
     if current != "o":
         buttons.append(btn("📖 Story", f"u:{ids}:o"))
-    return InlineKeyboardMarkup(inline_keyboard=[buttons[i : i + 4] for i in range(0, len(buttons), 4)])
+    return InlineKeyboardMarkup(inline_keyboard=[buttons[i : i + 3] for i in range(0, len(buttons), 3)])
 
 
 def kb_pairs(svc: Service, rows) -> InlineKeyboardMarkup | None:

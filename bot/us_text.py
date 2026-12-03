@@ -10,7 +10,7 @@ from __future__ import annotations
 import zlib
 
 from .render import escape
-from .us import DAYS, Rec, Story, local
+from .us import DAYS, PASSENGER, ROBBED, Rec, Story, local, predict
 
 CHAPTERS = [
     ("h", "🦸 Heroes"),
@@ -18,6 +18,7 @@ CHAPTERS = [
     ("w", "⚖️ Win/Lose"),
     ("t", "🤝 Together?"),
     ("c", "🎒 Carries"),
+    ("a", "🏅 Awards"),
     ("s", "🔥 Streaks"),
     ("r", "⚔️ Rivalry"),
 ]
@@ -245,6 +246,16 @@ def heroes_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
         bad = sorted((t for t in enough if t[1].rate <= 0.34), key=lambda t: (t[1].rate, -t[1].n))[:2]
         if bad:
             lines.append("  🚫 Never again: " + " · ".join(f"{hero(heroes, h)} {r}" for h, r in bad))
+        b = bench(s, f.account_id)
+        if b:
+            (sh, sr), (gh, gr) = b
+            lines.append(
+                f"  🪑 {hero(heroes, sh)} {sr} in {sr.n} games, {hero(heroes, gh)} {gr} in {gr.n}. "
+                + say(s, "bench" + f.name, BENCH, gem=hero(heroes, gh), name=escape(f.name))
+            )
+        dl = drought_line(s, f.account_id, heroes)
+        if dl:
+            lines.append("  🏜 " + dl)
         if not (good or bad or (most and most[1].n >= 4)):
             lines.append("  " + say(s, "nohero" + f.name, ["A different hero every game. Impossible to scout, impossible to judge"]))
     best, worst = combos(s, heroes)
@@ -255,6 +266,43 @@ def heroes_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
     if worst:
         lines.append("💔 " + say(s, "combo-", WORST_COMBO, combo=worst[0], rec=str(worst[1])))
     return lines
+
+
+BENCH = [
+    "{gem} is on the bench, crying",
+    "Pick {gem}. Please",
+    "{gem} is warmed up on the sideline and never gets subbed in",
+]
+DROUGHT = [
+    "That's not a comfort pick, that's a hostage situation",
+    "Hope springs eternal",
+    "At some point it's a personality, not a pick",
+]
+NEVER_WON = ["Not one win. Still picking it", "Zero wins. The definition of insanity, on {hero}"]
+
+
+def bench(s: Story, aid: int):
+    """(the hero they spam and lose on, the one they win on and rarely pick), together."""
+    recs = s.heroes[aid]
+    spam = max(((h, r) for h, r in recs.items() if r.n >= 5 and r.rate < 0.5), key=lambda t: t[1].n, default=None)
+    if not spam:
+        return None
+    gems = [(h, r) for h, r in recs.items() if r.n >= 3 and r.rate >= 0.7 and r.n < spam[1].n]
+    gem = max(gems, key=lambda t: (t[1].rate, t[1].n), default=None)
+    return (spam, gem) if gem else None
+
+
+def drought_line(s: Story, aid: int, heroes: dict[int, str]) -> str | None:
+    """'Last Pudge win: 147 days ago, 19 Pudge games since' (all their games, not just together)."""
+    p = s.profiles.get(aid)
+    if not p or not p.drought:
+        return None
+    h, last_win, n = p.drought
+    name = hero(heroes, h)
+    if last_win is None:
+        return f"0–{n} on {name} in 6 months (all games). " + say(s, "never" + p.name, NEVER_WON, hero=name)
+    days = int((s.now - last_win) // 86400)
+    return f"Last {name} win: {days} days ago, {n} {name} losses since (all games). " + say(s, "dry" + p.name, DROUGHT)
 
 
 # -- nemesis ----------------------------------------------------------------------
@@ -378,8 +426,38 @@ def feeder(s: Story) -> tuple[str, float, float] | None:
     return (name, w, lo) if lo - w >= 2 else None
 
 
+COND_LINES = {
+    ("goes 10+ kills", True): ["Feed {name} the kills and everyone eats", "{name} with kills is a different player"],
+    ("goes kill-less", False): ["No kills for {name}, no win for anyone", "A kill-less {name} is a lost game"],
+    ("dies 10+ times", False): [
+        "{name} decides every game. {name} just doesn't get a say in which way",
+        "Keep {name} alive. That's the whole strategy",
+        "The enemy's win condition is {name}",
+    ],
+    ("dies 3 times or fewer", True): ["Keep {name} alive and the game wins itself", "An alive {name} is a winning {name}"],
+    ("gets 20+ assists", True): ["{name} in every fight = a win", "When {name} shows up to fights, so do the wins"],
+}
+
+
+def conditions(s: Story) -> list[tuple[float, str]]:
+    """'When Nick dies 10+ times, you're 3–11', strongest first."""
+    out = []
+    for name, label, r in s.conditions:
+        if r.n < 4 or abs(r.pct - s.record.pct) < 15:
+            continue
+        z = r.z(s.base)
+        lines = COND_LINES.get((label, z > 0)) or ["That's where the wins come from" if z > 0 else "That's where it goes wrong"]
+        text = f"When {escape(name)} {label}, you're {r} ({r.pct}%). " + say(s, "cond" + name + label, lines, name=escape(name))
+        out.append((abs(z), text))
+    return sorted(out, key=lambda t: -t[0])
+
+
 def winlose_chapter(s: Story) -> list[str]:
-    lines = ["⏱ " + " · ".join(f"{label} {r}" for label, r in s.durations if r.n)]
+    lines = []
+    cond = conditions(s)[:3]
+    if cond:
+        lines += ["<b>What decides it</b>"] + [f"🎯 {t}" for _, t in cond] + [""]
+    lines += ["⏱ " + " · ".join(f"{label} {r}" for label, r in s.durations if r.n)]
     ins = length_insight(s)
     if ins:
         lines.append("   " + ins[1])
@@ -426,6 +504,18 @@ DEPENDS = [
     "When {x} plays well you go {good}; when {x} doesn't, {bad}. The whole team runs on {x}'s mood",
     "Your results follow {x}: {good} when {x} turns up, {bad} when {x} doesn't",
     "{x} decides the game: {good} with a good {x}, {bad} with a bad one",
+]
+
+
+ROBBED_LINES = [
+    "Carried {n} anchors uphill and still lost",
+    "Did everything right. The other four had other plans",
+    "Somewhere a teammate is still apologising",
+]
+PASSENGER_LINES = [
+    "Free MMR, delivered",
+    "Sat in the back, enjoyed the ride, took the MMR",
+    "Won without playing. Honestly impressive",
 ]
 
 
@@ -477,6 +567,18 @@ def carries_chapter(s: Story) -> list[str]:
             bits.append(f"🎒 got carried {c.carried}×")
         lines.append(f"<b>{escape(c.name)}</b>: " + " · ".join(bits))
     lines.append("")
+    robbed = max(s.carries.values(), key=lambda c: c.robbed)
+    if robbed.robbed >= 2:
+        lines.append(
+            f"🥷 <b>Robbed</b>: {escape(robbed.name)} lost {robbed.robbed} games scoring {ROBBED}+. "
+            + say(s, "robbed", ROBBED_LINES, name=escape(robbed.name), n=robbed.robbed)
+        )
+    bus = max(s.carries.values(), key=lambda c: c.passenger)
+    if bus.passenger >= 2:
+        lines.append(
+            f"🚌 <b>Passenger</b>: {escape(bus.name)} won {bus.passenger} games scoring under {PASSENGER}. "
+            + say(s, "bus", PASSENGER_LINES, name=escape(bus.name))
+        )
     for line in (carry_verdict(s), dependency(s)):
         if line:
             lines.append(line)
@@ -593,6 +695,7 @@ def streaks_chapter(s: Story) -> list[str]:
     wd = weekday_line(s)
     if wd:
         lines.append(wd)
+    lines += ["", prediction_line(s)]
     if not lines:
         lines.append(say(s, "nostreak", ["Not enough games for a streak. Play more. (Don't)"]))
     return lines
@@ -627,6 +730,249 @@ def rivalry_chapter(s: Story) -> list[str]:
         else:
             lines.append("   " + say(s, "riv" + a.name + b.name, EVEN_RIVALRY))
     return lines
+
+
+# -- awards and player types --------------------------------------------------------
+
+# (key, emoji, title, how to show the number, lowest wins?, only if the number passes this, generic lines)
+AWARDS = [
+    ("deaths", "💀", "Grey Screen Enthusiast", "{v:.1f} deaths a game", False, None,
+     ["The respawn timer knows {name} by name", "More time dead than some people spend alive"]),
+    ("kills", "🎬", "Main Character", "{v:.1f} kills a game", False, None,
+     ["Everyone else is an extra in {name}'s movie", "Takes every last hit, including on heroes"]),
+    ("assists", "🤝", "Professional Helper", "{v:.1f} assists a game", False, None,
+     ["Always there, never the one who gets the kill", "Half of everyone's KDA belongs to {name}"]),
+    ("gpm", "🌾", "Farmville", "{v:.0f} GPM", False, None,
+     ["Every creep, every camp, every time", "The map is a farm and {name} is the farmer"]),
+    ("dmg", "🔥", "Pyromaniac", "{v:.0f} hero damage a minute", False, None,
+     ["Spells first, questions later", "Damage done, whether it mattered or not"]),
+    ("td", "🏚", "Tower Allergy", "{v:.0f} tower damage a game as a core", True, lambda v: v < 2500,
+     ["Towers are scary. Best not to touch them", "Hits heroes, avoids buildings. Winning is optional"]),
+    ("heal", "💚", "Florence Nightingale", "{v:.0f} healing a game", False, lambda v: v >= 1500,
+     ["Keeps everyone alive, mostly against their will", "The team's NHS"]),
+    ("wards", "👁", "Golden Sentry", "{v:.1f} wards a game", False, lambda v: v >= 3,
+     ["The only one who buys wards, and everyone knows it", "Lights up the map so the others can ignore it"]),
+]  # fmt: skip
+MVP_LINES = ["Every one of them screenshotted", "The trophy cabinet is getting full"]
+SLEEP_GOOD = ["Sleep is for people with MMR to spare", "The ladder is softer at 3am, apparently"]
+SLEEP_BAD = ["Still queueing at 3am. Still losing at 3am", "Nothing good happens after midnight, and {name} proves it nightly"]
+
+# Personal award lines (Dota friend ID -> award key or "any" -> lines), on the same running jokes as roasts.PERSONAL
+_MIC = {
+    "gpm": ["All those small camps add up", "Cleared the small camp so often it counts as a job"],
+    "td": ["Towers aren't small camps, so {name} isn't interested"],
+    "kills": ["Took a break from the small camp to kill some heroes"],
+    "any": ["Picked up on the way to the small camp"],
+}
+_GS = {
+    "mvp": ["{n} MVPs, every one screenshotted for the group chat", "{name} is already framing these"],
+    "any": ["Not an MVP, but {name} will screenshot it anyway", "Close enough to MVP for {name} to post it"],
+}
+_ANDREW = {
+    "deaths": ["Normal heroes are hard. Go back to Ability Draft"],
+    "any": ["Would've been better at it in Ability Draft", "Earned in normal Dota, somehow"],
+}
+_NICK = {
+    "deaths": ["Built a bot to count deaths, then led the count"],
+    "any": ["Awarded by the bot {name} built. Totally fair", "The bot's creator wins an award. Nothing to see here"],
+}
+_KAWCH = {
+    "sleep": ["Up late grinding. Some of it was even Dota"],
+    "gpm": ["Farms like it's a Maple grind"],
+    "any": ["Earned between Maple sessions", "Imagine the numbers without Maple"],
+}
+PERSONAL_AWARDS = {
+    55636689: _MIC,
+    103826341: _GS,
+    129229916: {**_GS, "name": "GS"},
+    100648413: _ANDREW,
+    55775392: _NICK,
+    133695213: {**_NICK, "name": "Nick"},
+    191871359: _KAWCH,
+}
+
+
+def award_line(s: Story, aid: int, key: str, generic: list[str], used: set, **v) -> str:
+    """A personal line when there's one for this award; otherwise, once per friend, maybe a general personal one."""
+    mine = PERSONAL_AWARDS.get(aid) or {}
+    v["name"] = escape(mine.get("name", "")) or v.get("name", "")
+    lines = mine.get(key)
+    if not lines and mine.get("any") and aid not in used and zlib.crc32(f"{aid}{key}{s.record.n}".encode()) % 2 == 0:
+        lines = mine["any"]
+        used.add(aid)
+    return say(s, "award" + key + str(aid), lines or generic, **v)
+
+
+def awards(s: Story) -> list[str]:
+    out, used = [], set()
+    ids = {c.name: aid for aid, c in s.carries.items()}
+    for key, emoji, title, fmt, lowest, ok, generic in AWARDS:
+        rows = [(c, c.mean(key)) for c in s.carries.values() if c.mean(key) is not None]
+        if len(rows) < 2:
+            continue
+        c, v = (min if lowest else max)(rows, key=lambda t: t[1])
+        if ok and not ok(v):
+            continue
+        out.append(
+            f"{emoji} <b>{title}</b>: {escape(c.name)}, {fmt.format(v=v)}. "
+            + award_line(s, ids[c.name], key, generic, used, name=escape(c.name))
+        )
+    top = max(s.carries.values(), key=lambda c: c.mvp, default=None)
+    if top and top.mvp >= 2:
+        out.append(
+            f"⭐ <b>Screenshot Collector</b>: {escape(top.name)}, {top.mvp} Dota MVPs. "
+            + award_line(s, ids[top.name], "mvp", MVP_LINES, used, name=escape(top.name), n=top.mvp)
+        )
+    owl = max(s.profiles.items(), key=lambda t: t[1].midnight.n, default=None)
+    if owl and owl[1].midnight.n >= 5:
+        aid, p = owl
+        r = p.midnight
+        out.append(
+            f"🦉 <b>Who Needs Sleep</b>: {escape(p.name)}, {r.n} games after midnight ({r}). "
+            + award_line(s, aid, "sleep", SLEEP_GOOD if r.rate >= 0.5 else SLEEP_BAD, used, name=escape(p.name))
+        )
+    return out
+
+
+# Player types, from all of each friend's games in the period: (title, what it shows, lines)
+TYPES = {
+    "hostage": ("The Hostage", "{share}% of games on {h1}, {h2} and {h3}",
+                ["Found three heroes years ago and never left", "The draft is decided before the game starts"]),
+    "tourist": ("The Tourist", "{distinct} different heroes in {n} games",
+                ["Visits every hero, masters none", "Random would be more consistent"]),
+    "donor": ("The Donor", "{deaths:.1f} deaths a game",
+              ["Gives generously to the enemy's gold", "First in line to die for the team, whether the team asked or not"]),
+    "main": ("The Main Character", "{kills:.1f} kills a game",
+             ["Everyone else is the supporting cast", "The kill feed is a personal highlight reel"]),
+    "enabler": ("The Enabler", "{assists:.1f} assists a game",
+                ["Makes everyone else look good", "Behind every kill is {name}, and nobody notices"]),
+    "vampire": ("The Vampire", "{night}% of games after midnight",
+                ["Only comes out at night", "Sunlight is for people with jobs"]),
+    "grinder": ("The Grinder", "{per_session:.1f} games a night",
+                ["'One more' means five", "Doesn't play sessions, works shifts"]),
+    "scientist": ("The Mad Scientist", "{adp}% of games are Ability Draft",
+                  ["Normal Dota is for normal people", "Why pick a hero when you can build one"]),
+    "speedrunner": ("The Speedrunner", "{turbop}% of games are Turbo",
+                    ["Real Dota takes too long", "Has places to be. Not many, but some"]),
+    "regular": ("The Regular", "nothing stands out", ["The most suspicious type of all", "Perfectly average. Unsettling"]),
+}  # fmt: skip
+
+
+def type_scores(p) -> dict[str, float]:
+    """How strongly each type fits (1.0 = just over the line)."""
+    picked = sum(p.heroes.values())
+    out = {
+        "donor": p.deaths / 7.5,
+        "main": p.kills / 9,
+        "enabler": p.assists / 16,
+        "grinder": p.per_session / 4.5,
+    }
+    if picked >= 15:
+        out["hostage"] = sum(n for _, n in p.top()) / picked / 0.45
+        out["tourist"] = p.distinct / picked / 0.5
+    if p.n >= 10:
+        out["vampire"] = p.midnight.n / p.n / 0.25
+        out["scientist"] = p.ad / p.n / 0.25
+        out["speedrunner"] = p.turbo / p.n / 0.25
+    return out
+
+
+def player_types(s: Story) -> list[tuple[int, str]]:
+    """[(friend id, type key)]: everyone a different type, as many real types as possible, best fits first.
+
+    A type fits from 1.0; if someone's clear fits are all taken, a near miss (0.85+) beats "The Regular".
+    """
+    people = [aid for aid in (f.account_id for f in s.friends) if s.profiles[aid].n]
+    options = {}
+    for aid in people:
+        scores = type_scores(s.profiles[aid])
+        keep = 4 if len(people) <= 5 else 2  # the search is (keep + 1) ** people
+        options[aid] = sorted(((v, k) for k, v in scores.items() if v >= 0.85), reverse=True)[:keep]
+
+    best: tuple = ((-1, -1.0), [])
+
+    def search(i: int, taken: frozenset, picked: list, typed: int, total: float) -> None:
+        nonlocal best
+        if i == len(people):
+            if (typed, total) > best[0]:
+                best = ((typed, total), list(picked))
+            return
+        aid = people[i]
+        for v, k in options[aid]:
+            if k not in taken:
+                search(i + 1, taken | {k}, picked + [(aid, k)], typed + 1, total + min(v, 1.0) + (v >= 1.0))
+        search(i + 1, taken, picked + [(aid, "regular")], typed, total)
+
+    search(0, frozenset(), [], 0, 0.0)
+    return best[1]
+
+
+def type_line(s: Story, aid: int, key: str, heroes: dict[int, str]) -> str:
+    p = s.profiles[aid]
+    title, what, lines = TYPES[key]
+    top = [hero(heroes, h) for h, _ in p.top()] + ["?"] * 3
+    picked = sum(p.heroes.values()) or 1
+    v = {
+        "share": round(100 * sum(n for _, n in p.top()) / picked), "h1": top[0], "h2": top[1], "h3": top[2],
+        "distinct": p.distinct, "n": picked, "deaths": p.deaths, "kills": p.kills, "assists": p.assists,
+        "night": round(100 * p.midnight.n / p.n), "per_session": p.per_session,
+        "adp": round(100 * p.ad / p.n), "turbop": round(100 * p.turbo / p.n), "name": escape(p.name),
+    }  # fmt: skip
+    return f"<b>{escape(p.name)}</b> is <b>{title}</b>: {what.format(**v)}. " + say(s, "type" + p.name, lines, name=escape(p.name))
+
+
+def awards_chapter(s: Story, heroes: dict[int, str]) -> list[str]:
+    lines = ["<b>Player types</b> <i>(all their games, 6 months)</i>"]
+    lines += ["🧬 " + type_line(s, aid, key, heroes) for aid, key in player_types(s)]
+    got = awards(s)
+    lines += ["", f"<b>Awards</b> <i>(last {s.rated} games together)</i>"]
+    lines += got or ["Not enough rated games together for awards yet."]
+    return lines
+
+
+# -- form and the prediction ----------------------------------------------------------
+
+FORM_CROSS = [
+    "Somewhere around {month}, {up} and {down} swapped places",
+    "{up} is trending up, {down} is trending down. Someone's passing the torch, and it isn't on purpose",
+]
+FORM_UP = ["Getting better together. Slowly. Expensively", "Improving together. Don't look at the first three months"]
+FORM_DOWN = ["Getting worse together. At least you're consistent about it", "The duo peaked in {month}. Sorry"]
+
+
+def form_lines(s: Story) -> list[str]:
+    month = f"{local(s.split_at):%B}"
+    rows = [(p.name, p.form) for p in s.profiles.values() if p.form[0].n >= 5 and p.form[1].n >= 5]
+    lines = []
+    if rows:
+        lines.append(f"📈 Form, before → since {month} (all games): " + " · ".join(f"{escape(n)} {a.pct}% → {b.pct}%" for n, (a, b) in rows))
+    a, b = s.form
+    if a.n >= 5 and b.n >= 5:
+        lines.append(f"📈 Together: {a.pct}% → {b.pct}%")
+    moves = {n: b.pct - a.pct for n, (a, b) in rows}
+    if moves and max(moves.values()) >= 8 and min(moves.values()) <= -8:
+        up, down = max(moves, key=moves.get), min(moves, key=moves.get)
+        lines.append(say(s, "form", FORM_CROSS, month=month, up=escape(up), down=escape(down)))
+    elif a.n >= 5 and b.n >= 5 and b.pct - a.pct >= 8:
+        lines.append(say(s, "form", FORM_UP, month=month))
+    elif a.n >= 5 and b.n >= 5 and a.pct - b.pct >= 8:
+        lines.append(say(s, "form", FORM_DOWN, month=month))
+    return lines
+
+
+PREDICT_GOOD = ["The numbers say go", "Queue. Now. Before the model changes its mind", "Green light. Don't waste it"]
+PREDICT_MEH = ["A coin flip with extra steps", "Could go either way. It usually goes the other way"]
+PREDICT_BAD = ["The model suggests sleep", "Maybe watch a pro game instead", "The bot advises against it. The bot will be ignored"]
+PREDICT_TILT = ["Two losses in already. The model suggests sleep", "Tilted and queueing. Bold"]
+
+
+def prediction_line(s: Story) -> str:
+    p = predict(s)
+    when = p.when + (f", game {p.nth} of the night" if p.nth > 1 else "")
+    lines = PREDICT_TILT if p.losses >= 2 else PREDICT_GOOD if p.pct >= 58 else PREDICT_MEH if p.pct >= 45 else PREDICT_BAD
+    why = f" ({', '.join(p.reasons)})" if p.reasons else ""
+    seed = s.names + [p.when, p.nth]
+    return f"🔮 Queue now ({when}): <b>{p.pct}%</b>{why}. <i>{pick(lines, *seed)}</i>"
 
 
 # -- cards ----------------------------------------------------------------------
@@ -673,11 +1019,18 @@ def story(s: Story, heroes: dict[int, str]) -> str:
     na = never_again(s)
     if na:
         lines.append("🚫 " + say(s, "na", NEVER_AGAIN, name=escape(na[0]), hero=hero(heroes, na[1]), rec=str(na[2])))
+    else:
+        for f in s.friends:
+            dl = drought_line(s, f.account_id, heroes)
+            if dl:
+                lines.append(f"🏜 {escape(f.name)}: {dl}")
+                break
     worst, _ = nemesis_rows(s)
     if worst:
         h, r = worst[0]
         lines.append("😈 " + say(s, "nem", NEMESIS, hero=hero(heroes, h), rec=str(r), pct=r.pct))
-    ins = [x for x in (length_insight(s), side_insight(s), tilt(s), late_insight(s), daypart_insight(s)) if x and x[0] >= 1.0]
+    found = (length_insight(s), side_insight(s), tilt(s), late_insight(s), daypart_insight(s), *conditions(s)[:1])
+    ins = [x for x in found if x and x[0] >= 1.0]
     if ins:
         lines.append("⚖️ " + max(ins, key=lambda x: x[0])[1])
     lo = s.loss_streak
@@ -686,6 +1039,10 @@ def story(s: Story, heroes: dict[int, str]) -> str:
     elif s.win_streak.n >= 4:
         w = s.win_streak
         lines.append(f"🔥 Best run: {w.n} wins in a row ({span(w.start, w.end)}). " + say(s, "wrun", WIN_RUN))
+    types = player_types(s)
+    if types:
+        lines.append("🧬 " + " · ".join(f"{escape(s.profiles[aid].name)}: {TYPES[key][0]}" for aid, key in types))
+    lines.append(prediction_line(s))
     lines += ["", "<i>Tap a chapter for the full story.</i>"]
     return "\n".join(lines)
 
@@ -718,8 +1075,13 @@ def chapter(s: Story, key: str, heroes: dict[int, str]) -> str:
                 line += " — " + say(s, "just", JUST_GOOD)
             body += ["", line]
             body += [plus_line(s, name, r) for name, r in sorted(s.plus.items(), key=lambda t: -t[1].n)]
+        form = form_lines(s)
+        if form:
+            body += [""] + form
     elif key == "c":
         body = carries_chapter(s)
+    elif key == "a":
+        body = awards_chapter(s, heroes)
     elif key == "s":
         body = streaks_chapter(s)
     elif key == "r":
