@@ -37,14 +37,19 @@ PASSENGER = 35  # won despite scoring under this
 FORM_SPLIT = 90 * 86400  # "form": the last 3 months against the 3 before
 TURBO = 23
 
-# "When Nick dies 10+ times, you're 3–11": what each friend does, and how it goes
+# "When Nick dies 10+ times, you're 3–11": what each friend does, and how it goes.
+# (label, test on kills/deaths/assists, family: only the strongest of a family is shown per friend)
 CONDITIONS = [
-    ("goes 10+ kills", lambda k, d, a: k >= 10),
-    ("goes kill-less", lambda k, d, a: k == 0),
-    ("dies 10+ times", lambda k, d, a: d >= 10),
-    ("dies 3 times or fewer", lambda k, d, a: d <= 3),
-    ("gets 20+ assists", lambda k, d, a: a >= 20),
+    ("goes 10+ kills", lambda k, d, a: k >= 10, "kills"),
+    ("goes 2 kills or fewer", lambda k, d, a: k <= 2, "kills"),
+    ("dies 3 times or fewer", lambda k, d, a: d <= 3, "deaths"),
+    ("dies 8+ times", lambda k, d, a: d >= 8, "deaths"),
+    ("dies 10+ times", lambda k, d, a: d >= 10, "deaths"),
+    ("has more deaths than kills", lambda k, d, a: d > k, "kd"),
+    ("gets 20+ assists", lambda k, d, a: a >= 20, "assists"),
+    ("gets under 10 assists", lambda k, d, a: a < 10, "assists"),
 ]
+COND_FAMILY = {label: family for label, _, family in CONDITIONS}
 
 TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Singapore"))
 
@@ -501,7 +506,7 @@ def analyze(
         conditions=[
             (f.name, label, rec)
             for f in named
-            for label, test in CONDITIONS
+            for label, test, _ in CONDITIONS
             for rec in [_record(g.won for g in games if test(g.kills[f.account_id], g.deaths[f.account_id], g.assists[f.account_id]))]
             if rec.n
         ],

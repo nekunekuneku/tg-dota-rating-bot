@@ -225,6 +225,11 @@ def test_when_x_does_y():
     assert ("Ann", "dies 10+ times") not in rec
     lines = [t for _, t in us_text.conditions(s)]
     assert any("When Ann dies 3 times or fewer, you're 7–0" in t for t in lines)
+    lose = [t for _, t in us_text.conditions(s, wins=False)]
+    assert lose and all("When Ann" in t for t in lose)  # Ann dies 9 in every loss
+    assert sum("Ann dies" in t for t in lose) == 1  # "dies 8+" and "dies 10+" don't both show
+    page = plain(us_text.chapter(s, "w", HEROES))
+    assert "How you win" in page and "How you lose" in page and "❌ When Ann" in page
 
 
 def test_bench_hero_and_drought():

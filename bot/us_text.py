@@ -10,7 +10,7 @@ from __future__ import annotations
 import zlib
 
 from .render import escape
-from .us import DAYS, PASSENGER, ROBBED, Rec, Story, local, predict
+from .us import COND_FAMILY, DAYS, PASSENGER, ROBBED, Rec, Story, local, predict
 
 CHAPTERS = [
     ("h", "🦸 Heroes"),
@@ -428,7 +428,26 @@ def feeder(s: Story) -> tuple[str, float, float] | None:
 
 COND_LINES = {
     ("goes 10+ kills", True): ["Feed {name} the kills and everyone eats", "{name} with kills is a different player"],
-    ("goes kill-less", False): ["No kills for {name}, no win for anyone", "A kill-less {name} is a lost game"],
+    ("goes 2 kills or fewer", False): [
+        "No kills for {name}, no win for anyone",
+        "A quiet {name} is a losing {name}",
+        "{name} without kills is a spectator with a hero",
+    ],
+    ("dies 8+ times", False): [
+        "Every {name} death is a step towards the defeat screen",
+        "{name} feeding is the enemy's favourite strategy",
+        "The enemy's win condition is {name}",
+    ],
+    ("has more deaths than kills", False): [
+        "{name} going negative is the surest loss in Dota",
+        "Once {name}'s deaths pass the kills, start queueing the next one",
+        "Watch {name}'s KDA. When it goes negative, so does the MMR",
+    ],
+    ("gets under 10 assists", False): [
+        "No {name} in the fights, no win",
+        "{name} farming while the team fights. Classic",
+        "The team fights 4v5 and {name} hears about it afterwards",
+    ],
     ("dies 10+ times", False): [
         "{name} decides every game. {name} just doesn't get a say in which way",
         "Keep {name} alive. That's the whole strategy",
@@ -439,24 +458,41 @@ COND_LINES = {
 }
 
 
-def conditions(s: Story) -> list[tuple[float, str]]:
-    """'When Nick dies 10+ times, you're 3–11', strongest first."""
-    out = []
+def conditions(s: Story, wins: bool | None = None) -> list[tuple[float, str]]:
+    """'When Nick dies 10+ times, you're 3–11', strongest first; wins=True/False for one side only.
+
+    Per friend, only the strongest line of each kind (kills, deaths, ...) is kept,
+    so "dies 8+" and "dies 10+" don't both show.
+    """
+    best: dict[tuple, tuple[float, str, str, Rec]] = {}
     for name, label, r in s.conditions:
-        if r.n < 4 or abs(r.pct - s.record.pct) < 15:
+        if r.n < 4 or abs(r.pct - s.record.pct) < 12:
             continue
         z = r.z(s.base)
+        if wins is not None and (z > 0) != wins:
+            continue
+        key = (name, COND_FAMILY.get(label, label), z > 0)
+        if key not in best or abs(z) > best[key][0]:
+            best[key] = (abs(z), name, label, r)
+    out, used = [], set()
+    for strength, name, label, r in sorted(best.values(), key=lambda t: -t[0]):
+        z = r.z(s.base)
         lines = COND_LINES.get((label, z > 0)) or ["That's where the wins come from" if z > 0 else "That's where it goes wrong"]
-        text = f"When {escape(name)} {label}, you're {r} ({r.pct}%). " + say(s, "cond" + name + label, lines, name=escape(name))
-        out.append((abs(z), text))
-    return sorted(out, key=lambda t: -t[0])
+        fresh = [x for x in lines if x not in used] or lines  # no joke twice on one page
+        line = pick(fresh, *s.names, "cond", name, label, s.record.n)
+        used.add(line)
+        out.append((strength, f"When {escape(name)} {label}, you're {r} ({r.pct}%). <i>{line.format(name=escape(name))}</i>"))
+    return out
 
 
 def winlose_chapter(s: Story) -> list[str]:
     lines = []
-    cond = conditions(s)[:3]
-    if cond:
-        lines += ["<b>What decides it</b>"] + [f"🎯 {t}" for _, t in cond] + [""]
+    win, lose = conditions(s, wins=True)[:3], conditions(s, wins=False)[:3]
+    if win:
+        lines += ["<b>How you win</b>"] + [f"✅ {t}" for _, t in win] + [""]
+    lines += ["<b>How you lose</b>"]
+    lines += [f"❌ {t}" for _, t in lose] or ["<i>No single stat sinks you. You lose as a team, which is somehow worse.</i>"]
+    lines += [""]
     lines += ["⏱ " + " · ".join(f"{label} {r}" for label, r in s.durations if r.n)]
     ins = length_insight(s)
     if ins:
