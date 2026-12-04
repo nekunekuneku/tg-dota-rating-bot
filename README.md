@@ -115,12 +115,15 @@ Without the secrets, the deploy step is skipped (tests still run).
 ```
 bot/scoring.py     rating formula (pure, no I/O) – the part to tweak
 bot/benchmarks.py  fallback hero percentiles when OpenDota omits them
+bot/role_factors.py per-position adjustment of hero benchmarks (generated, see scripts/)
+bot/hero_stuns.py  normal stuns per minute for each hero
 bot/opendota.py    API client + SQLite cache
 bot/service.py     glue: "last match of X", "games this week", ...
 bot/render.py      message text
 bot/roasts.py      the jokes
 bot/us.py          /us: joins friends' match lists and works out the story
 bot/us_text.py     /us: the story card and chapters (the words)
+scripts/           rebuild role_factors.py from OpenDota data
 bot/handlers.py    Telegram commands and buttons
 bot/db.py          SQLite
 ```

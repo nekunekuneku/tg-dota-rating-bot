@@ -15,7 +15,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from statistics import NormalDist
+
+from .benchmarks import percentile_of
 from .hero_stuns import NO_STUN_BELOW, STUNS_PER_MIN
+from .role_factors import RATIO
 
 # ---------------------------------------------------------------------------
 # Tunables. Everything that decides a verdict lives here.
@@ -198,6 +202,51 @@ def _bench_pct(player: dict, key: str) -> float | None:
     return float(b["pct"])
 
 
+# Spread of each stat on a hero, in log terms ((ln p90 - ln p10) / 2.56), for when
+# the hero's benchmark curve isn't at hand and the position shift is estimated.
+LOG_SPREAD = {"gold_per_min": 0.29, "xp_per_min": 0.35, "last_hits_per_min": 0.34, "hero_damage_per_min": 0.56}
+ROLE_KEYS = ("gold_per_min", "xp_per_min", "last_hits_per_min", "hero_damage_per_min", "tower_damage")
+
+
+def role_pct(p: dict, key: str, pos: int, curve: dict | None) -> float | None:
+    """The benchmark percentile, but against games at this position on the hero.
+
+    OpenDota's percentiles compare with every game on the hero, which mostly
+    means its usual role. Dividing the player's number by what this position
+    gets on the hero (role_factors.py) puts it on the hero's usual scale; then
+    it's looked up on the hero's curve (or, without one, shifted assuming a
+    log-normal spread).
+    """
+    pct, raw = _bench_pct(p, key), _bench_raw(p, key)
+    ratios = RATIO.get(int(p.get("hero_id") or 0), {}).get(key)
+    if pct is None or raw is None or not ratios:
+        return pct
+    ratio = ratios[pos - 1]
+    points = (curve or {}).get(key)
+    if points:
+        adj = percentile_of(raw / ratio, points)
+    elif key in LOG_SPREAD:
+        z = NormalDist().inv_cdf(clamp(pct, 0.01, 0.99)) - math.log(ratio) / LOG_SPREAD[key]
+        adj = NormalDist().cdf(z)
+    else:
+        return pct
+    return None if adj is None else clamp(adj, 0.0, 1.0)
+
+
+def with_role_benchmarks(p: dict, pos: int, curve: dict | None) -> dict:
+    """A copy of the player whose benchmark percentiles are for their position."""
+    b = p.get("benchmarks")
+    if not b or int(p.get("hero_id") or 0) not in RATIO:
+        return p
+    nb = dict(b)
+    for key in ROLE_KEYS:
+        if key in b:
+            pct = role_pct(p, key, pos, curve)
+            if pct is not None:
+                nb[key] = {**b[key], "pct": pct}
+    return {**p, "benchmarks": nb, "_role_pos": pos}
+
+
 def _bench_raw(player: dict, key: str) -> float | None:
     b = (player.get("benchmarks") or {}).get(key)
     if not b or b.get("raw") is None:
@@ -275,15 +324,17 @@ def infer_positions(team: list[dict], minutes: float) -> dict[int, tuple[int, st
 # ---------------------------------------------------------------------------
 
 
-def _pct_text(pct: float) -> str:
-    return f"better than {round(pct * 100)}% of games on this hero"
+def _pct_text(pct: float, pos: int | None = None) -> str:
+    games = f"pos {pos} games" if pos else "games"
+    return f"better than {round(pct * 100)}% of {games} on this hero"
 
 
-def _rank(pct: float) -> str:
-    """0.92 -> 'top 8% for the hero', 0.1 -> 'bottom 10% for the hero'."""
+def _rank(pct: float, pos: int | None = None) -> str:
+    """0.92 -> 'top 8% for the hero', 0.1 -> 'bottom 10% for the hero at pos 3'."""
+    who = f"for the hero at pos {pos}" if pos else "for the hero"
     if pct >= 0.5:
-        return f"top {max(1, round((1 - pct) * 100))}% for the hero"
-    return f"bottom {max(1, round(pct * 100))}% for the hero"
+        return f"top {max(1, round((1 - pct) * 100))}% {who}"
+    return f"bottom {max(1, round(pct * 100))}% {who}"
 
 
 def _k(x: float) -> str:
@@ -291,21 +342,19 @@ def _k(x: float) -> str:
 
 
 def _farm(p: dict, pos: int) -> Component | None:
-    # Last hits only for pos 1-2. An offlaner's last hits depend on how hard the
-    # lane was, and the hero's benchmarks mostly come from its usual role (an
-    # offlane Void is compared with carry Voids), so last hits would just sink them.
-    keys = ["gold_per_min", "xp_per_min"] + (["last_hits_per_min"] if pos <= 2 else [])
+    keys = ["gold_per_min", "xp_per_min"] + (["last_hits_per_min"] if pos <= 3 else [])
+    role = p.get("_role_pos")
     pcts = [_bench_pct(p, k) for k in keys]
     pcts = [x for x in pcts if x is not None]
     if not pcts:
         return None
     avg = sum(pcts) / len(pcts)
     detail = f"GPM {p.get('gold_per_min', 0)}, XPM {p.get('xp_per_min', 0)}"
-    if pos <= 2:
+    if pos <= 3:
         detail += f", {p.get('last_hits', 0)} LH"
-    detail += f" - {_pct_text(avg)}"
-    stat = f"{p.get('gold_per_min', 0)} GPM, farm in the {_rank(avg)}"
-    return Component("farm", avg * 100, 0, detail, stat, dict(gpm=p.get("gold_per_min") or 0, rank=_rank(avg)))
+    detail += f" - {_pct_text(avg, role)}"
+    stat = f"{p.get('gold_per_min', 0)} GPM, farm in the {_rank(avg, role)}"
+    return Component("farm", avg * 100, 0, detail, stat, dict(gpm=p.get("gold_per_min") or 0, rank=_rank(avg, role)))
 
 
 def _damage(p: dict, pos: int) -> Component | None:
@@ -317,10 +366,10 @@ def _damage(p: dict, pos: int) -> Component | None:
     detail = f"{dmg:,} hero damage"
     if raw is not None:
         detail += f" ({round(raw)}/min)"
-    detail += f" - {_pct_text(pct)}"
-    return Component(
-        "damage", pct * 100, 0, detail, f"{_k(dmg)} hero damage, {_rank(pct)}", dict(dmg=_k(dmg), rank=_rank(pct))
-    )
+    role = p.get("_role_pos")
+    detail += f" - {_pct_text(pct, role)}"
+    rank = _rank(pct, role)
+    return Component("damage", pct * 100, 0, detail, f"{_k(dmg)} hero damage, {rank}", dict(dmg=_k(dmg), rank=rank))
 
 
 def _buildings(p: dict, pos: int) -> Component | None:
@@ -328,13 +377,14 @@ def _buildings(p: dict, pos: int) -> Component | None:
     if pct is None:
         return None
     td = p.get("tower_damage") or 0
+    role = p.get("_role_pos")
     return Component(
         "buildings",
         pct * 100,
         0,
-        f"{td:,} building damage - {_pct_text(pct)}",
-        f"{_k(td)} building damage, {_rank(pct)}",
-        dict(td=_k(td), rank=_rank(pct)),
+        f"{td:,} building damage - {_pct_text(pct, role)}",
+        f"{_k(td)} building damage, {_rank(pct, role)}",
+        dict(td=_k(td), rank=_rank(pct, role)),
     )
 
 
@@ -505,7 +555,8 @@ def verdict_for(r: PlayerRating) -> str:
     return "Bad"
 
 
-def rate_match(match: dict) -> MatchRating:
+def rate_match(match: dict, curves: dict[int, dict] | None = None) -> MatchRating:
+    """curves: {hero_id: OpenDota benchmark curves ("result")}, for exact per-position percentiles."""
     duration = int(match.get("duration") or 0)
     minutes = duration / 60 if duration else 0.0
     radiant_win = bool(match.get("radiant_win"))
@@ -525,7 +576,8 @@ def rate_match(match: dict) -> MatchRating:
     for p in players_raw:
         rad = is_radiant(p)
         pos, src = positions[p["player_slot"]]
-        score, comps, skipped, coverage = rate_player(p, pos, minutes, team_kills[rad])
+        curve = (curves or {}).get(int(p.get("hero_id") or 0))
+        score, comps, skipped, coverage = rate_player(with_role_benchmarks(p, pos, curve), pos, minutes, team_kills[rad])
         coverages.append(coverage)
         # Every joke can use the basics, whichever stat it's about.
         k, d, a = (int(p.get(x) or 0) for x in ("kills", "deaths", "assists"))

@@ -168,20 +168,42 @@ def test_stuns_judged_per_hero(match):
     assert round(next(c for c in r.components if c.key == "impact").score) == 50
 
 
-def test_offlane_farm_skips_last_hits_and_light_stunners_weigh_stuns_less():
+def test_light_stunners_weigh_stuns_less():
     import copy
 
-    from bot.scoring import _farm, rate_player
+    from bot.scoring import rate_player
     from tests.conftest import BASE_MATCH
 
     p = copy.deepcopy(BASE_MATCH["players"][1])
-    p["benchmarks"]["last_hits_per_min"]["pct"] = 0.05  # a carry hero's benchmarks, played offlane
-    assert _farm(p, 3).score == round((0.70 + 0.65) / 2 * 100, 1)
-    assert _farm(p, 1).score < _farm(p, 3).score
-
     p["stuns"], p["hero_id"] = 10.0, 41  # Faceless Void, 0.53 s/min normally
     _, comps, _, _ = rate_player(p, 3, 40, 30)
     assert next(c for c in comps if c.key == "impact").weight == 11  # 20 * 0.53
     p["hero_id"] = 26  # Lion: a real stunner keeps the full weight
     _, comps, _, _ = rate_player(p, 3, 40, 30)
     assert next(c for c in comps if c.key == "impact").weight == 20
+
+
+VOID_GPM = [{"percentile": q, "value": v} for q, v in ((0.1, 341), (0.5, 539), (0.9, 718), (0.99, 856))]
+
+
+def test_benchmarks_are_per_position(roles):
+    from bot.role_factors import RATIO
+    from bot.scoring import _farm, role_pct, with_role_benchmarks
+
+    void = {"hero_id": 41, "gold_per_min": 500, "benchmarks": {"gold_per_min": {"raw": 500, "pct": 0.4}}}
+    # A carry Void is compared with Voids in general (its usual role): about the same
+    assert abs(role_pct(void, "gold_per_min", 1, {"gold_per_min": VOID_GPM}) - 0.4) < 0.05
+    # An offlane Void with the same GPM did better than that, for an offlaner
+    off = role_pct(void, "gold_per_min", 3, {"gold_per_min": VOID_GPM})
+    assert off > 0.45 and RATIO[41]["gold_per_min"][2] < 1
+    # A support Void with 500 GPM is rich for a support
+    assert role_pct(void, "gold_per_min", 5, {"gold_per_min": VOID_GPM}) > 0.9
+    # Without the curve, the shift is estimated the same way round
+    assert role_pct(void, "gold_per_min", 3, None) > 0.4
+    # Lion is usually a support: a mid Lion is judged against what mid Lions farm
+    lion = {"hero_id": 26, "gold_per_min": 500, "benchmarks": {"gold_per_min": {"raw": 500, "pct": 0.8}}}
+    assert role_pct(lion, "gold_per_min", 2, None) < 0.5
+    # The text says what it's compared with
+    p = with_role_benchmarks({**void, "xp_per_min": 600, "benchmarks": {**void["benchmarks"], "xp_per_min": {"raw": 600, "pct": 0.3}}}, 3, None)
+    assert "for the hero at pos 3" in _farm(p, 3).stat
+    assert with_role_benchmarks({**void, "hero_id": 99999}, 3, None)["benchmarks"]["gold_per_min"]["pct"] == 0.4

@@ -530,13 +530,13 @@ def _record(results) -> Rec:
     return r
 
 
-def add_ratings(story: Story, matches: list[dict]) -> None:
-    """Who carries who, from fully rated games (the raw OpenDota matches)."""
+def add_ratings(story: Story, matches: list[dict], curves: dict[int, dict] | None = None) -> None:
+    """Who carries who, from fully rated games (the raw OpenDota matches; curves: per hero, see rate_match)."""
     ids = [f.account_id for f in story.friends]
     side_of = {g.match_id: g.radiant for g in story.games}
     for raw in matches:
         try:
-            m = rate_match(raw)
+            m = rate_match(raw, curves)
         except Exception:  # noqa: BLE001 - one odd match shouldn't sink the story
             continue
         ours = [p for p in (m.player_by_account(aid) for aid in ids) if p]
@@ -627,7 +627,10 @@ async def build(od: OpenDota, named: list[Friend], roster: list[Friend], progres
                     await progress(done, len(newest))
 
         matches = [m for m in await asyncio.gather(*(one(mid) for mid in newest)) if m]
-        add_ratings(story, matches)
+        curves: dict[int, dict] = {}
+        for m in matches:
+            curves.update(await od.curves_for(m))
+        add_ratings(story, matches, curves)
     _memo[key] = (time.monotonic(), story)
     return story
 

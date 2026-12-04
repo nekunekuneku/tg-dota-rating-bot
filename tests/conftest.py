@@ -65,6 +65,23 @@ BASE_MATCH = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_role_adjustment(monkeypatch):
+    """The fixture match has made-up benchmarks: keep the card-rule tests independent of
+    the per-position adjustment (role_factors.py). Tests of that use the `roles` fixture."""
+    import bot.scoring
+
+    monkeypatch.setattr(bot.scoring, "RATIO", {})
+
+
+@pytest.fixture
+def roles(monkeypatch):
+    import bot.role_factors
+    import bot.scoring
+
+    monkeypatch.setattr(bot.scoring, "RATIO", bot.role_factors.RATIO)
+
+
 @pytest.fixture
 def match():
     return copy.deepcopy(BASE_MATCH)

@@ -21,15 +21,15 @@ The fallback can still swap pos 1 and pos 2, since a mid and a carry both farm a
 
 | Component | What's measured | Compared to |
 |---|---|---|
-| **Farm** | GPM, XPM, last hits (pos 1–2 only) | Other games **on the same hero** (OpenDota benchmarks) |
-| **Hero damage** | damage per minute | Same hero |
-| **Buildings** | tower/building damage | Same hero |
+| **Farm** | GPM, XPM, last hits (cores only) | Other games **on the same hero, in the same position** (OpenDota benchmarks, adjusted per position) |
+| **Hero damage** | damage per minute | Same hero, same position |
+| **Buildings** | tower/building damage | Same hero, same position |
 | **Kill participation** | (kills + assists) / team kills | Normal for the **position** |
 | **Deaths** | deaths per 10 min | Normal for the position |
 | **Stuns & healing** | stun seconds per min (parsed only, only for heroes that stun), healing (only for heroes that heal) | Same hero / same hero |
 | **Vision** | (obs + sentries + 2 × dewards) per 10 min (parsed only) | Normal for the position |
 
-"Compared to same hero" uses OpenDota's percentile. For example, if your GPM beat 70% of recent public Anti-Mage games, your farm is 70.
+"Compared to same hero" uses OpenDota's percentile. For example, if your GPM beat 70% of recent public Anti-Mage games, your farm is 70. Those benchmarks cover all games on the hero, so they mostly describe its usual role, and they're adjusted for your position (below).
 
 "Compared to the position" uses a smooth curve centred on the norm:
 
@@ -64,7 +64,15 @@ score = Σ(component × weight) / Σ(weight of components we have data for)
 
 Stuns are compared with what's normal for the hero: the median stuns per minute in recent pro games (`bot/hero_stuns.py`), so Lion is expected to stun far more than Gyrocopter. Heroes that basically can't stun (Lycan, Slark, Anti-Mage and others under 0.25 s/min) skip stuns entirely instead of losing points, and the 🔍 breakdown says so. Heroes that stun a little (under 1.0 s/min) get a smaller stun weight in proportion, and the other components fill the rest: an offlane Faceless Void (0.53 s/min) has stuns at about half the usual pos 3 weight, because Chrono isn't the whole job. Rare heroes without enough pro games use 1.0 s/min.
 
-The farm benchmarks are per hero, not per role, so they mostly reflect the hero's usual role. That's why offlaners (pos 3) aren't judged on last hits: an offlane Void would be compared with carry Voids' last hits, and offlane last hits depend mostly on how hard the lane was. GPM (which includes kill gold) and XPM still count.
+### Per position
+
+OpenDota's benchmarks are per hero, not per position, so an offlane Void would be compared with mostly carry Voids, and a support Pudge with mostly mid and offlane Pudges. `bot/role_factors.py` fixes that for GPM, XPM, last hits, hero damage and tower damage:
+
+- From 180 days of parsed pro games (positions worked out the same way the bot does), it measures what each position gets on each hero. For example, a pos 3 gets about 0.89× a pos 1's GPM and 0.84× the last hits, and a pos 5 about 0.54× and 0.23×.
+- From the pub benchmarks, it works out how each hero is usually played in pubs (pro and pub roles differ: Skywrath is a pro support but often a pub mid).
+- Your number is divided by (what your position gets on the hero) / (the hero's usual pub game), then looked up on the hero's benchmark curve. So 500 GPM on an offlane Void counts as about 540 for a typical Void game.
+
+The 🔍 breakdown says "for the hero at pos 3" when this applies. Heroes with too few pro games aren't adjusted. Rebuild the table with the scripts in `scripts/` (see the top of `scripts/build_role_factors.py`).
 
 When the replay isn't parsed yet, vision and stuns are missing. They're **dropped, and the other weights are scaled up**. Missing data is never treated as a zero. Until the replay is parsed, the card warns that roles and some stats may be wrong. Tap 🔄 Refresh to re-check.
 

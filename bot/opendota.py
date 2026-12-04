@@ -96,6 +96,7 @@ class OpenDota:
         self.backup = backup  # STRATZ, for when OpenDota fails
         self._down_until = 0.0  # monotonic time; while in the future, skip OpenDota (only with a backup)
         self._curves: dict | None = None  # benchmark curves rebuilt from cached matches
+        self._hero_curves: dict[int, tuple[float, dict]] = {}  # hero -> (when, OpenDota benchmark curves)
         self._curves_at = 0.0
         self.sem = asyncio.Semaphore(concurrency)
         self.client = httpx.AsyncClient(base_url=BASE, timeout=httpx.Timeout(25.0, connect=10.0), headers={"User-Agent": "dota-verdict-bot"})
@@ -253,6 +254,32 @@ class OpenDota:
             self._curves = curves_from_matches(await self.db.cache_values("match4:"))
             self._curves_at = time.monotonic()
         return self._curves
+
+    async def curves_for(self, m: dict) -> dict[int, dict]:
+        """{hero_id: benchmark curves} for the heroes in a match, for per-position percentiles.
+
+        From the weekly benchmark cache (or curves rebuilt from cached matches when
+        OpenDota is down). Optional: the scorer estimates without them, so this
+        never waits long.
+        """
+        heroes = {int(p.get("hero_id") or 0) for p in m.get("players") or []} - {0}
+        now = time.monotonic()
+
+        async def one(h: int) -> None:
+            hit = self._hero_curves.get(h)
+            if hit and now - hit[0] < 3600:
+                return
+            result = ((await self.hero_benchmarks(h)) or {}).get("result")
+            if not result:
+                result = ((await self._cached_curves()).get(h) or {}).get("result")
+            if result:
+                self._hero_curves[h] = (now, result)
+
+        try:
+            await asyncio.wait_for(asyncio.gather(*(one(h) for h in heroes), return_exceptions=True), 10)
+        except asyncio.TimeoutError:
+            log.info("benchmark curves for match %s timed out; estimating instead", m.get("match_id"))
+        return {h: self._hero_curves[h][1] for h in heroes if h in self._hero_curves}
 
     async def hero_benchmarks(self, hero_id: int) -> dict | None:
         key = f"bench:{hero_id}"

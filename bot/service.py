@@ -137,7 +137,7 @@ class Service:
 
     async def rate(self, match_id: int, force: bool = False) -> MatchRating | None:
         m = await self.od.match(match_id, force=force)
-        return rate_match(m) if m else None
+        return rate_match(m, await self.od.curves_for(m)) if m else None
 
     def friends_map(self) -> dict[int, str]:
         """{account_id: name} for everyone on the friend list."""
