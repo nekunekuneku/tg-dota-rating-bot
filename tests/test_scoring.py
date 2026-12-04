@@ -191,11 +191,11 @@ def test_benchmarks_are_per_position(roles):
     from bot.scoring import _farm, role_pct, with_role_benchmarks
 
     void = {"hero_id": 41, "gold_per_min": 500, "benchmarks": {"gold_per_min": {"raw": 500, "pct": 0.4}}}
-    # A carry Void is compared with Voids in general (its usual role): about the same
-    assert abs(role_pct(void, "gold_per_min", 1, {"gold_per_min": VOID_GPM}) - 0.4) < 0.05
+    # Pub Voids are mostly carries, with some offlaners: a carry Void is held a bit higher
+    assert 0.3 < role_pct(void, "gold_per_min", 1, {"gold_per_min": VOID_GPM}) < 0.4
     # An offlane Void with the same GPM did better than that, for an offlaner
     off = role_pct(void, "gold_per_min", 3, {"gold_per_min": VOID_GPM})
-    assert off > 0.45 and RATIO[41]["gold_per_min"][2] < 1
+    assert off > 0.42 and RATIO[41]["gold_per_min"][2] < 1
     # A support Void with 500 GPM is rich for a support
     assert role_pct(void, "gold_per_min", 5, {"gold_per_min": VOID_GPM}) > 0.9
     # Without the curve, the shift is estimated the same way round

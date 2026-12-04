@@ -1,4 +1,4 @@
-"""Download OpenDota's pub benchmarks (per hero) and pick counts, for build_role_factors.py.
+"""Download OpenDota's pub benchmarks (per hero: curves and medians) and pick counts, for build_role_factors.py.
 
     python scripts/fetch_pub_benchmarks.py OUT.json
 """
@@ -25,10 +25,11 @@ def get(path: str):
 
 def main() -> None:
     stats = get("/heroStats")
-    out = {"picks": {}, "medians": {}}
+    out = {"picks": {}, "medians": {}, "curves": {}}
     for h in stats:
         out["picks"][h["id"]] = h.get("pub_pick") or 0
         result = (get(f"/benchmarks?hero_id={h['id']}") or {}).get("result") or {}
+        out["curves"][h["id"]] = result
         out["medians"][h["id"]] = {
             k: next((p["value"] for p in pts if abs(p["percentile"] - 0.5) < 1e-6), None) for k, pts in result.items()
         }
