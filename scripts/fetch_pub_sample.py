@@ -34,8 +34,13 @@ def main() -> None:
     print(f"{len(ids)} games, fetching {len(picked)}", file=sys.stderr)
     rows = []
     for i, mid in enumerate(picked):
-        m = get(f"/matches/{mid}")
-        time.sleep(1.1)
+        try:
+            m = get(f"/matches/{mid}")
+        except SystemExit as e:  # one broken match shouldn't sink the sample
+            print(f"  skipping {mid}: {e}", file=sys.stderr)
+            continue
+        finally:
+            time.sleep(1.1)
         players = (m or {}).get("players") or []
         if len(players) != 10 or (m.get("duration") or 0) < 900:
             continue
