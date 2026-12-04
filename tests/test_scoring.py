@@ -166,3 +166,22 @@ def test_stuns_judged_per_hero(match):
     p.update(stuns=STUNS_PER_MIN[26] * 40)  # exactly a normal Lion over 40 minutes
     r = rate_match(match).player_by_slot(p["player_slot"])
     assert round(next(c for c in r.components if c.key == "impact").score) == 50
+
+
+def test_offlane_farm_skips_last_hits_and_light_stunners_weigh_stuns_less():
+    import copy
+
+    from bot.scoring import _farm, rate_player
+    from tests.conftest import BASE_MATCH
+
+    p = copy.deepcopy(BASE_MATCH["players"][1])
+    p["benchmarks"]["last_hits_per_min"]["pct"] = 0.05  # a carry hero's benchmarks, played offlane
+    assert _farm(p, 3).score == round((0.70 + 0.65) / 2 * 100, 1)
+    assert _farm(p, 1).score < _farm(p, 3).score
+
+    p["stuns"], p["hero_id"] = 10.0, 41  # Faceless Void, 0.53 s/min normally
+    _, comps, _, _ = rate_player(p, 3, 40, 30)
+    assert next(c for c in comps if c.key == "impact").weight == 11  # 20 * 0.53
+    p["hero_id"] = 26  # Lion: a real stunner keeps the full weight
+    _, comps, _, _ = rate_player(p, 3, 40, 30)
+    assert next(c for c in comps if c.key == "impact").weight == 20

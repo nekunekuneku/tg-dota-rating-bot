@@ -45,6 +45,9 @@ VISION_NORM = {1: 0.3, 2: 0.3, 3: 0.6, 4: 3.5, 5: 6.0}
 # Expected stun duration, seconds of disable per minute of game.
 STUN_NORM = 1.0
 STUN_SPREAD = 1.0
+# Heroes that normally stun less than this (s/min) get a smaller stun weight, in
+# proportion: Void (0.5) about half. Stuns are a side effect for them, not the job.
+STUN_FULL_WEIGHT = 1.0
 
 # A component this low with at least this much weight is a "clear failure".
 FAILURE_SCORE = 20
@@ -288,14 +291,17 @@ def _k(x: float) -> str:
 
 
 def _farm(p: dict, pos: int) -> Component | None:
-    keys = ["gold_per_min", "xp_per_min"] + (["last_hits_per_min"] if pos <= 3 else [])
+    # Last hits only for pos 1-2. An offlaner's last hits depend on how hard the
+    # lane was, and the hero's benchmarks mostly come from its usual role (an
+    # offlane Void is compared with carry Voids), so last hits would just sink them.
+    keys = ["gold_per_min", "xp_per_min"] + (["last_hits_per_min"] if pos <= 2 else [])
     pcts = [_bench_pct(p, k) for k in keys]
     pcts = [x for x in pcts if x is not None]
     if not pcts:
         return None
     avg = sum(pcts) / len(pcts)
     detail = f"GPM {p.get('gold_per_min', 0)}, XPM {p.get('xp_per_min', 0)}"
-    if pos <= 3:
+    if pos <= 2:
         detail += f", {p.get('last_hits', 0)} LH"
     detail += f" - {_pct_text(avg)}"
     stat = f"{p.get('gold_per_min', 0)} GPM, farm in the {_rank(avg)}"
@@ -467,6 +473,10 @@ def rate_player(p: dict, pos: int, minutes: float, team_kills: int) -> tuple[flo
         if c is None:
             skipped.append(key)
             continue
+        if key == "impact" and "stuns" in c.values and "heal" not in c.values:
+            hero_norm = STUNS_PER_MIN.get(int(p.get("hero_id") or 0))
+            if hero_norm is not None and hero_norm < STUN_FULL_WEIGHT:
+                w = max(1, round(w * hero_norm / STUN_FULL_WEIGHT))
         c.weight = w
         c.score = round(clamp(c.score), 1)
         comps.append(c)

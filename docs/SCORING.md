@@ -21,7 +21,7 @@ The fallback can still swap pos 1 and pos 2, since a mid and a carry both farm a
 
 | Component | What's measured | Compared to |
 |---|---|---|
-| **Farm** | GPM, XPM, last hits (cores only) | Other games **on the same hero** (OpenDota benchmarks) |
+| **Farm** | GPM, XPM, last hits (pos 1–2 only) | Other games **on the same hero** (OpenDota benchmarks) |
 | **Hero damage** | damage per minute | Same hero |
 | **Buildings** | tower/building damage | Same hero |
 | **Kill participation** | (kills + assists) / team kills | Normal for the **position** |
@@ -62,7 +62,9 @@ Each row adds up to 100:
 score = Σ(component × weight) / Σ(weight of components we have data for)
 ```
 
-Stuns are compared with what's normal for the hero: the median stuns per minute in recent pro games (`bot/hero_stuns.py`), so Lion is expected to stun far more than Gyrocopter. Heroes that basically can't stun (Lycan, Slark, Anti-Mage and others under 0.25 s/min) skip stuns entirely instead of losing points, and the 🔍 breakdown says so. Rare heroes without enough pro games use 1.0 s/min.
+Stuns are compared with what's normal for the hero: the median stuns per minute in recent pro games (`bot/hero_stuns.py`), so Lion is expected to stun far more than Gyrocopter. Heroes that basically can't stun (Lycan, Slark, Anti-Mage and others under 0.25 s/min) skip stuns entirely instead of losing points, and the 🔍 breakdown says so. Heroes that stun a little (under 1.0 s/min) get a smaller stun weight in proportion, and the other components fill the rest: an offlane Faceless Void (0.53 s/min) has stuns at about half the usual pos 3 weight, because Chrono isn't the whole job. Rare heroes without enough pro games use 1.0 s/min.
+
+The farm benchmarks are per hero, not per role, so they mostly reflect the hero's usual role. That's why offlaners (pos 3) aren't judged on last hits: an offlane Void would be compared with carry Voids' last hits, and offlane last hits depend mostly on how hard the lane was. GPM (which includes kill gold) and XPM still count.
 
 When the replay isn't parsed yet, vision and stuns are missing. They're **dropped, and the other weights are scaled up**. Missing data is never treated as a zero. Until the replay is parsed, the card warns that roles and some stats may be wrong. Tap 🔄 Refresh to re-check.
 
