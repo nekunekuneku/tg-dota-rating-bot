@@ -191,18 +191,18 @@ def test_benchmarks_are_per_position(roles):
     from bot.scoring import _farm, role_pct, with_role_benchmarks
 
     void = {"hero_id": 41, "gold_per_min": 500, "benchmarks": {"gold_per_min": {"raw": 500, "pct": 0.4}}}
-    # Pub Voids are mostly carries, with some offlaners: a carry Void is held a bit higher
-    assert 0.3 < role_pct(void, "gold_per_min", 1, {"gold_per_min": VOID_GPM}) < 0.4
-    # An offlane Void with the same GPM did better than that, for an offlaner
-    off = role_pct(void, "gold_per_min", 3, {"gold_per_min": VOID_GPM})
-    assert off > 0.42 and RATIO[41]["gold_per_min"][2] < 1
+    at = [role_pct(void, "gold_per_min", pos, {"gold_per_min": VOID_GPM}) for pos in range(1, 6)]
+    # The same GPM is worth more the less that position usually farms
+    assert at[0] < at[2] < at[4]
+    # An offlane Void did better than the raw (mostly carry) benchmark says
+    assert at[2] > 0.5 and RATIO[41]["gold_per_min"][2] < 1
     # A support Void with 500 GPM is rich for a support
-    assert role_pct(void, "gold_per_min", 5, {"gold_per_min": VOID_GPM}) > 0.9
+    assert at[4] > 0.75
     # Without the curve, the shift is estimated the same way round
-    assert role_pct(void, "gold_per_min", 3, None) > 0.4
+    assert role_pct(void, "gold_per_min", 3, None) > 0.5
     # Lion is usually a support: a mid Lion is judged against what mid Lions farm
     lion = {"hero_id": 26, "gold_per_min": 500, "benchmarks": {"gold_per_min": {"raw": 500, "pct": 0.8}}}
-    assert role_pct(lion, "gold_per_min", 2, None) < 0.5
+    assert role_pct(lion, "gold_per_min", 2, None) < role_pct(lion, "gold_per_min", 5, None) < 0.8
     # The text says what it's compared with
     p = with_role_benchmarks({**void, "xp_per_min": 600, "benchmarks": {**void["benchmarks"], "xp_per_min": {"raw": 600, "pct": 0.3}}}, 3, None)
     assert "for the hero at pos 3" in _farm(p, 3).stat

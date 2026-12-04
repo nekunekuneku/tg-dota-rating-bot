@@ -70,7 +70,8 @@ OpenDota's benchmarks are per hero, not per position, so an offlane Void would b
 
 - From 180 days of parsed pro games (positions worked out the same way the bot does), it measures what each position gets on each hero. For example, a pos 3 gets about 0.89× a pos 1's GPM and 0.84× the last hits, and a pos 5 about 0.54× and 0.23×.
 - From the pub benchmarks, it works out how each hero is usually played in pubs (pro and pub roles differ: Skywrath is a pro support but often a pub mid).
-- Your number is divided by (what your position gets on the hero) / (the hero's usual pub game), then looked up on the hero's benchmark curve. So 500 GPM on an offlane Void counts as about 540 for a typical Void game.
+- Pros share the farm more unevenly than pubs do, so each position is then scaled so that, over about 400 real pub games at the squad's bracket, its average stays where it was. Pos 1 doesn't get harder overall and pos 5 doesn't get easier; what changes is which hero and position pairs get credit.
+- Your number is divided by (what your position gets on the hero) / (the hero's usual pub game), then looked up on the hero's benchmark curve. So 500 GPM on an offlane Void counts as about 570 for a typical Void game, and a mid Jakiro is held to what mid Jakiros farm, not support ones.
 
 The 🔍 breakdown says "for the hero at pos 3" when this applies. Heroes with too few pro games aren't adjusted. Rebuild the table with the scripts in `scripts/` (see the top of `scripts/build_role_factors.py`).
 
