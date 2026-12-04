@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .modes import REAL_MODES, is_real_game
 from .opendota import OpenDota, OpenDotaError
 from .scoring import rate_match
 from .service import Friend
@@ -53,8 +54,6 @@ COND_FAMILY = {label: family for label, _, family in CONDITIONS}
 
 TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Singapore"))
 
-REAL_MODES = {1, 2, 3, 4, 5, 16, 18, 22, 23}  # AP, CM, RD, SD, AR, CD, AD, ranked AP, turbo
-SKIP_LOBBIES = {1, 4}  # practice lobbies, bots
 ABILITY_DRAFT = 18
 MIN_DURATION = 8 * 60  # remakes
 
@@ -241,8 +240,8 @@ def counts(row: dict) -> bool:
     """A real game: a normal mode, not a bot or practice lobby, not a remake."""
     return (
         row.get("radiant_win") is not None
-        and row.get("game_mode") in REAL_MODES
-        and row.get("lobby_type") not in SKIP_LOBBIES
+        and row.get("game_mode") in REAL_MODES  # the history always says its mode
+        and is_real_game(row)
         and (row.get("duration") or 0) >= MIN_DURATION
     )
 

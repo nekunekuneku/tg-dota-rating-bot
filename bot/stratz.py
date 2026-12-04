@@ -25,7 +25,7 @@ URL = "https://api.stratz.com/graphql"
 MATCHES_QUERY = """
 query($id: Long!, $take: Int!, $since: Long) {
   player(steamAccountId: $id) {
-    matches(request: {take: $take, startDateTime: $since}) { id startDateTime }
+    matches(request: {take: $take, startDateTime: $since}) { id startDateTime gameMode lobbyType }
   }
 }
 """
@@ -160,10 +160,19 @@ class Stratz:
         await self.client.aclose()
 
     async def player_matches(self, account_id: int, take: int = 20, since: int | None = None) -> list[dict]:
-        """Newest first, as OpenDota-style rows: [{"match_id", "start_time"}]."""
+        """Newest first, as OpenDota-style rows: [{"match_id", "start_time", "game_mode", "lobby_type"}]."""
         data = await self._query(MATCHES_QUERY, {"id": account_id, "take": take, "since": since})
         player = data.get("player") or {}
-        rows = [{"match_id": m["id"], "start_time": m.get("startDateTime") or 0} for m in player.get("matches") or []]
+        rows = [
+            {
+                "match_id": m["id"],
+                "start_time": m.get("startDateTime") or 0,
+                # a mode this list doesn't know is a new event mode: -1 keeps it out of the bot
+                "game_mode": _index(GAME_MODES, m["gameMode"]) if m.get("gameMode") in GAME_MODES else (-1 if m.get("gameMode") else None),
+                "lobby_type": _index(LOBBY_TYPES, m.get("lobbyType")),
+            }
+            for m in player.get("matches") or []
+        ]
         return sorted(rows, key=lambda m: -m["start_time"])
 
     async def match(self, match_id: int) -> dict | None:

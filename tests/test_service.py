@@ -346,3 +346,43 @@ def test_both_down_gives_the_opendota_error(tmp_path):
         await db.close()
 
     run(go())
+
+
+def test_event_and_bot_games_are_left_out(tmp_path):
+    from bot.modes import is_real_game
+
+    assert is_real_game({"game_mode": 22, "lobby_type": 7}) and is_real_game({"game_mode": 23, "lobby_type": 0})
+    assert not is_real_game({"game_mode": 19, "lobby_type": 0})  # event (seasonal modes)
+    assert not is_real_game({"game_mode": 15, "lobby_type": 0})  # custom
+    assert not is_real_game({"game_mode": 99, "lobby_type": 0})  # a mode Valve adds later
+    assert not is_real_game({"game_mode": 1, "lobby_type": 4})  # vs bots
+    assert is_real_game({"match_id": 5})  # a row that doesn't say: keep it
+
+    recent = [
+        {"match_id": 8000000001, "start_time": 1, "game_mode": 22, "lobby_type": 7},
+        {"match_id": 8000000002, "start_time": 2, "game_mode": 19, "lobby_type": 0},  # newest, but an event game
+    ]
+    event = {**copy.deepcopy(BASE_MATCH), "match_id": 8000000002, "game_mode": 19, "lobby_type": 0}
+
+    def handler(req):
+        p = req.url.path
+        if p.endswith("/recentMatches"):
+            return httpx.Response(200, json=recent)
+        if p.endswith("/matches/8000000001"):
+            return httpx.Response(200, json=BASE_MATCH)
+        if p.endswith("/matches/8000000002"):
+            return httpx.Response(200, json=event)
+        return httpx.Response(404)
+
+    async def go():
+        db, od, svc = await make_service(tmp_path, handler)
+        svc.roster = ROSTER
+        assert await svc.last_match_id(1000) == 8000000001
+        assert [m.match_id for m, _ in await svc.player_games(1000, 5)] == [8000000001]
+        recent[0], recent[1] = {"match_id": 8000000001, "start_time": 1}, {"match_id": 8000000002, "start_time": 2}
+        # Rows without a mode (STRATZ backup): the rated match still says, so it's dropped there
+        assert [m.match_id for m, _ in await svc.player_games(1000, 5, force=True)] == [8000000001]
+        await od.close()
+        await db.close()
+
+    run(go())

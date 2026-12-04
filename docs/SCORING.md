@@ -102,5 +102,6 @@ A bad KDA alone isn't enough. A support who went 3/9/9 with a normal kill partic
 
 - OpenDota benchmarks cover all skill brackets, not your rank. A Herald and an Immortal are compared against the same curve.
 - Saves (Glimmer, Force on an ally) aren't counted. OpenDota doesn't expose them in a usable form. Healing partly covers this.
+- Only normal modes count (All Pick, ranked, Turbo, Ability Draft, CM/CD, RD, SD, AR). Event and custom modes (seasonal events and any mode Valve adds later), bot games and practice lobbies are left out of every command. `/match <id>` still rates any game you ask for.
 - Turbo games are scored like normal games. Benchmarks don't separate them, so Turbo GPM looks inflated.
 - Position guessing without a parsed replay is a heuristic (see step 1). Tap 🔄 once the replay is parsed to get real lanes.

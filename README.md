@@ -118,6 +118,7 @@ bot/benchmarks.py  fallback hero percentiles when OpenDota omits them
 bot/role_factors.py per-position adjustment of hero benchmarks (generated, see scripts/)
 bot/hero_stuns.py  normal stuns per minute for each hero
 bot/opendota.py    API client + SQLite cache
+bot/modes.py       which games count (no event/custom modes, bots or practice lobbies)
 bot/service.py     glue: "last match of X", "games this week", ...
 bot/render.py      message text
 bot/roasts.py      the jokes

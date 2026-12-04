@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .db import DB
+from .modes import is_real_game
 from .opendota import OpenDota, OpenDotaError
 from .scoring import MatchRating, PlayerRating, rate_match
 
@@ -147,13 +148,13 @@ class Service:
 
     async def last_match_id(self, account_id: int) -> int | None:
         self.nudge([account_id])
-        recent = await self.od.recent_matches(account_id, force=True)
+        recent = [r for r in await self.od.recent_matches(account_id, force=True) if is_real_game(r)]
         if not recent:
             return None
         return max(recent, key=lambda r: r.get("start_time") or 0)["match_id"]
 
     async def player_games(self, account_id: int, limit: int, force: bool = False) -> list[tuple[MatchRating, PlayerRating]]:
-        recent = await self.od.recent_matches(account_id, force=force)
+        recent = [r for r in await self.od.recent_matches(account_id, force=force) if is_real_game(r)]
         recent = sorted(recent, key=lambda r: -(r.get("start_time") or 0))[:limit]
         return await self._rate_for(account_id, [r["match_id"] for r in recent])
 
@@ -180,7 +181,7 @@ class Service:
         for f, recent in zip(self.roster, results):
             if isinstance(recent, BaseException):
                 continue
-            for r in recent:
+            for r in filter(is_real_game, recent):
                 g = seen.setdefault(r["match_id"], GroupMatch(r["match_id"], r.get("start_time") or 0, []))
                 if f not in g.friends:
                     g.friends.append(f)
@@ -198,7 +199,7 @@ class Service:
         return [(g, r if isinstance(r, MatchRating) else None) for g, r in zip(groups, rated)]
 
     async def match_ids_since(self, account_id: int, days: int, cap: int = 25) -> list[int]:
-        return [r["match_id"] for r in await self.od.matches_since(account_id, days, cap)]
+        return [r["match_id"] for r in await self.od.matches_since(account_id, days, cap) if is_real_game(r)]
 
     async def period(self, days: int, progress: ProgressFn | None = None) -> list[dict]:
         """Everyone's games in the last `days` days, for /week and /month.
@@ -231,7 +232,7 @@ class Service:
             games = []
             for mid in ids:
                 mr = rated.get(mid)
-                p = mr.player_by_account(f.account_id) if mr else None
+                p = mr.player_by_account(f.account_id) if mr and is_real_game(vars(mr)) else None
                 if p:
                     games.append((mr, p))
             rows.append({"name": f.name, "games": games})
@@ -241,7 +242,7 @@ class Service:
         rated = await asyncio.gather(*(self.rate(mid) for mid in match_ids), return_exceptions=True)
         out = []
         for mr in rated:
-            if isinstance(mr, MatchRating):
+            if isinstance(mr, MatchRating) and is_real_game(vars(mr)):
                 p = mr.player_by_account(account_id)
                 if p:
                     out.append((mr, p))

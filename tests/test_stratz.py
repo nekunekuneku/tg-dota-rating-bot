@@ -289,3 +289,20 @@ def test_awards_give_up_on_old_games(tmp_path):
         return m
 
     assert run(go())["awards_checked"]
+
+
+def test_stratz_match_lists_carry_the_mode():
+    from bot.modes import is_real_game
+
+    matches = [
+        {"id": 3, "startDateTime": 30, "gameMode": "ALL_PICK_RANKED", "lobbyType": "RANKED"},
+        {"id": 2, "startDateTime": 20, "gameMode": "EVENT", "lobbyType": "UNRANKED"},
+        {"id": 1, "startDateTime": 10, "gameMode": "SOME_NEW_SEASONAL_MODE", "lobbyType": "UNRANKED"},
+    ]
+    s = Stratz("test-token")
+    s.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"data": {"player": {"matches": matches}}}))
+    )
+    rows = run(s.player_matches(1))
+    assert [(r["match_id"], r["game_mode"], r["lobby_type"]) for r in rows] == [(3, 22, 7), (2, 19, 0), (1, -1, 0)]
+    assert [r["match_id"] for r in rows if is_real_game(r)] == [3]
