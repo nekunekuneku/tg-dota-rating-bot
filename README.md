@@ -37,7 +37,7 @@ Edit `friends.json` and restart the bot:
 ]
 ```
 
-`id` is the Dota Friend ID. Group commands look through each friend's 20 most recent matches.
+`id` is the Dota Friend ID. Group commands look through each friend's 20 most recent matches first, then further back (up to 6 months) if that doesn't find enough games together.
 
 Example card (only friends get comments):
 

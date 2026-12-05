@@ -483,7 +483,7 @@ def history(name: str, games: list[tuple[MatchRating, PlayerRating]], heroes: di
 def our_history(items: list, heroes: dict[int, str], friends: dict[int, str], title: str) -> str:
     """items: [(GroupMatch, MatchRating | None)]. One block per match."""
     if not items:
-        return "No games with 2+ of you together in everyone's last 20 matches."
+        return "No games with 2+ of you together in the last 6 months."
     lines = [f"👥 <b>{title}</b>", ""]
     for i, (g, m) in enumerate(items, 1):
         if m is None:

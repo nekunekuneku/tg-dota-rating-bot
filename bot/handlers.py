@@ -169,11 +169,11 @@ async def group_card(svc: Service, n: int, who: list[Friend] | None = None) -> t
     """The squad's last game(s); with `who`, only games all of them played."""
     names = " + ".join(render.escape(f.name) for f in who or [])
     if who and len(who) > 1:
-        empty = f"No game with {names} together in their last 20 matches."
+        empty = f"No game with {names} together in the last 6 months."
     elif who:
-        empty = f"No game with {names} and another friend in their last 20 matches."
+        empty = f"No game with {names} and another friend in the last 6 months."
     else:
-        empty = "No game with 2+ of you together in everyone's last 20 matches."
+        empty = "No game with 2+ of you together in the last 6 months."
     if n == 1:
         groups = await svc.group_matches(1, force=True, required=who)
         if not groups:

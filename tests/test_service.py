@@ -386,3 +386,31 @@ def test_event_and_bot_games_are_left_out(tmp_path):
         await db.close()
 
     run(go())
+
+
+def test_group_matches_look_further_back_when_recent_games_are_events(tmp_path):
+    ev = {"game_mode": 19, "lobby_type": 0}
+    recent = {  # the recent 20 are full of event games
+        55775392: [{"match_id": 9, "start_time": 900, **ev}, {"match_id": 3, "start_time": 300, "game_mode": 22}],
+        103826341: [{"match_id": 9, "start_time": 900, **ev}],
+        129229916: [], 72621204: [],
+    }
+    older = {
+        55775392: [{"match_id": 3, "start_time": 300, "game_mode": 22}, {"match_id": 2, "start_time": 200, "game_mode": 22}],
+        103826341: [{"match_id": 3, "start_time": 300, "game_mode": 22}, {"match_id": 2, "start_time": 200, "game_mode": 22}],
+        129229916: [], 72621204: [],
+    }
+
+    def handler(req):
+        acc = int(req.url.path.split("/")[3])
+        return httpx.Response(200, json=(recent if req.url.path.endswith("/recentMatches") else older)[acc])
+
+    async def go():
+        db, od, svc = await make_service(tmp_path, handler)
+        svc.roster = ROSTER
+        assert [g.match_id for g in await svc.group_matches(5)] == [3, 2]
+        assert [g.match_id for g in await svc.group_matches(1)] == [3]  # recent was enough: no history needed
+        await od.close()
+        await db.close()
+
+    run(go())

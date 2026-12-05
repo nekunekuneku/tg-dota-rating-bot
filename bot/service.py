@@ -17,6 +17,7 @@ from .scoring import MatchRating, PlayerRating, rate_match
 
 STEAM64_BASE = 76561197960265728
 REFRESH_EVERY = 5 * 60
+HISTORY_DAYS = 180  # how far back the group views look when the recent 20 aren't enough (same as /us)
 
 ProgressFn = Callable[[int, int], Awaitable[None]]
 
@@ -166,9 +167,10 @@ class Service:
         """Newest matches where at least `min_friends` people from the list played
         (and all of `required`, if given).
 
-        Looks through each friend's 20 most recent matches (OpenDota's
-        recentMatches - the fast endpoint), so a game shows up as long as it's
-        in the recent 20 of at least two of the people in it.
+        First looks through each friend's 20 most recent matches (OpenDota's
+        recentMatches - the fast endpoint). If that doesn't find `n` games (event
+        games or solo queue fill up the recent 20), it also looks through the
+        last HISTORY_DAYS of everyone's match lists (cached, shared with /us).
         """
         if force:
             self.nudge(f.account_id for f in self.roster)
@@ -178,17 +180,26 @@ class Service:
         if results and all(isinstance(r, BaseException) for r in results):
             raise OpenDotaError("OpenDota is not responding, try again in a minute")
         seen: dict[int, GroupMatch] = {}
-        for f, recent in zip(self.roster, results):
-            if isinstance(recent, BaseException):
-                continue
-            for r in filter(is_real_game, recent):
-                g = seen.setdefault(r["match_id"], GroupMatch(r["match_id"], r.get("start_time") or 0, []))
-                if f not in g.friends:
-                    g.friends.append(f)
         need = set(required or ())
         min_friends = max(min_friends, len(need))
-        together = [g for g in seen.values() if len(g.friends) >= min_friends and need <= set(g.friends)]
-        together.sort(key=lambda g: -g.start_time)
+
+        def add(lists: list) -> list[GroupMatch]:
+            for f, rows in zip(self.roster, lists):
+                if isinstance(rows, BaseException):
+                    continue
+                for r in filter(is_real_game, rows):
+                    g = seen.setdefault(r["match_id"], GroupMatch(r["match_id"], r.get("start_time") or 0, []))
+                    if f not in g.friends:
+                        g.friends.append(f)
+            together = [g for g in seen.values() if len(g.friends) >= min_friends and need <= set(g.friends)]
+            return sorted(together, key=lambda g: -g.start_time)
+
+        together = add(results)
+        if len(together) < n:
+            older = await asyncio.gather(
+                *(self.od.history(f.account_id, HISTORY_DAYS) for f in self.roster), return_exceptions=True
+            )
+            together = add(older)
         return together[:n]
 
     async def group_history(
