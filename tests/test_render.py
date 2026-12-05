@@ -199,3 +199,20 @@ def test_breakdown_uses_quote_blocks_and_valid_html(match):
     c = Check()
     c.feed(text)
     assert not c.stack
+
+
+def test_squad_summary_averages_and_head_to_head():
+    from types import SimpleNamespace as NS
+
+    def game(**scores):
+        ids = {"gs": 1, "nick": 2, "kawch": 3}
+        return NS(players=[NS(account_id=ids[k], score=v) for k, v in scores.items()])
+
+    friends = {1: "GS", 2: "Nick", 3: "Kawch"}
+    games = [game(gs=81, nick=73), game(gs=58, nick=47), game(gs=50, nick=62), game(gs=71, nick=71, kawch=15)]
+    pair = render.squad_summary(games, {1: "GS", 2: "Nick"})
+    assert pair[1:] == ["📊 <b>Across these 4</b>", "GS: avg <b>65</b>", "Nick: avg <b>63</b>", "🆚 GS outscored Nick in 2 of 4 (1 tie)"]
+    everyone = render.squad_summary(games, friends)
+    assert "Kawch: avg <b>15</b> · top scorer 0× · 1 game" in everyone
+    assert "GS: avg <b>65</b> · top scorer 2×" in everyone  # the 71-71 tie counts for nobody
+    assert render.squad_summary(games[:2], friends) == []  # too few to sum up

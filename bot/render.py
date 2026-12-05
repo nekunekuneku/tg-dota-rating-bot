@@ -480,8 +480,8 @@ def history(name: str, games: list[tuple[MatchRating, PlayerRating]], heroes: di
     return "\n".join(lines)
 
 
-def our_history(items: list, heroes: dict[int, str], friends: dict[int, str], title: str) -> str:
-    """items: [(GroupMatch, MatchRating | None)]. One block per match."""
+def our_history(items: list, heroes: dict[int, str], friends: dict[int, str], title: str, named: list[int] | None = None) -> str:
+    """items: [(GroupMatch, MatchRating | None)]. One block per match. named: the summary is about just them."""
     if not items:
         return "No games with 2+ of you together in the last 6 months."
     lines = [f"👥 <b>{title}</b>", ""]
@@ -496,4 +496,38 @@ def our_history(items: list, heroes: dict[int, str], friends: dict[int, str], ti
         lines.append(f"{i}. {result} {duration(m.duration)} · {ago(m.start_time)} · {mode_tag(m)}")
         parts = [f"{escape(friends[r.account_id])} {round(r.score)}{VERDICT_EMOJI.get(r.verdict, '')}" for r in sorted(ours, key=lambda r: -r.score)]
         lines.append("    " + " · ".join(parts))
-    return "\n".join(lines)
+    who = {a: friends[a] for a in named} if named else friends
+    return "\n".join(lines + squad_summary([m for _, m in items if m], who))
+
+
+def squad_summary(matches: list, friends: dict[int, str]) -> list[str]:
+    """Footer for a list of games together: everyone's average and who topped the squad most."""
+    if len(matches) < 3:
+        return []
+    scores: dict[int, list[float]] = {}
+    top: dict[int, int] = {}
+    for m in matches:
+        ours = sorted((r for r in m.players if r.account_id in friends), key=lambda r: -r.score)
+        for r in ours:
+            scores.setdefault(r.account_id, []).append(r.score)
+        if len(ours) > 1 and round(ours[0].score) == round(ours[1].score):
+            continue  # a tie for top counts for nobody
+        if ours:
+            top[ours[0].account_id] = top.get(ours[0].account_id, 0) + 1
+    people = sorted(scores, key=lambda a: -sum(scores[a]) / len(scores[a]))
+    lines = ["", f"📊 <b>Across these {len(matches)}</b>"]
+    for a in people:
+        n = len(scores[a])
+        games = "" if n == len(matches) else f" · {n} game{'s' if n != 1 else ''}"
+        best = f" · top scorer {top.get(a, 0)}×" if len(people) > 2 else ""  # with two, the 🆚 line says it
+        lines.append(f"{escape(friends[a])}: avg <b>{round(sum(scores[a]) / n)}</b>{best}{games}")
+    both = [a for a in people if len(scores[a]) == len(matches)]
+    if len(both) == 2:  # the same two in every game: say it as a head-to-head
+        x, y = (round(s) for s in scores[both[0]]), (round(s) for s in scores[both[1]])
+        pairs = list(zip(x, y))
+        wins = {both[0]: sum(p > q for p, q in pairs), both[1]: sum(q > p for p, q in pairs)}
+        a, b = sorted(both, key=lambda k: -wins[k])
+        even = len(pairs) - wins[a] - wins[b]
+        tie = f" ({even} tie{'s' if even > 1 else ''})" if even else ""
+        lines.append(f"🆚 {escape(friends[a])} outscored {escape(friends[b])} in {wins[a]} of {len(pairs)}{tie}")
+    return lines

@@ -188,7 +188,8 @@ async def group_card(svc: Service, n: int, who: list[Friend] | None = None) -> t
     if who:
         title += f" with {names}"
     kb = kb_open([g.match_id for g, _ in items])
-    return render.our_history(items, heroes, svc.friends_map(), title), kb
+    named = [f.account_id for f in who] if who else None
+    return render.our_history(items, heroes, svc.friends_map(), title, named), kb
 
 
 def parse_args(args: str | None) -> tuple[str, int]:
