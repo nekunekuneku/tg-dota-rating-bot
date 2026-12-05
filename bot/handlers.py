@@ -21,7 +21,8 @@ from .service import Friend, Service, find_friend, find_friends, parse_match_id
 log = logging.getLogger(__name__)
 router = Router()
 
-MAX_N = 20  # OpenDota's recentMatches returns 20 per player
+MAX_N = 30  # most games /last and /ourlast list
+MAX_TEXT = 4000  # Telegram allows 4096 characters
 
 HELP = (
     "<b>Who threw?</b> Match verdicts for the squad. I only post when you ask.\n\n"
@@ -220,13 +221,20 @@ async def typing(message: Message) -> None:
         pass
 
 
+def fit(text: str) -> str:
+    """Cut a long list at a line break so Telegram takes it (lines are self-contained HTML)."""
+    if len(text) <= MAX_TEXT:
+        return text
+    return text[: text.rfind("\n", 0, MAX_TEXT - 2)] + "\n…"
+
+
 async def reply_with(message: Message, builder, *args) -> None:
     await typing(message)
     try:
         text, kb = await builder(*args)
     except OpenDotaError as e:
         text, kb = str(e), None
-    await message.reply(text, reply_markup=kb)
+    await message.reply(fit(text), reply_markup=kb)
 
 
 # -- commands ----------------------------------------------------------------
@@ -276,7 +284,7 @@ async def cmd_match(message: Message, command: CommandObject, svc: Service) -> N
         text, kb = await match_card(svc, match_id)
     except OpenDotaError as e:
         text, kb = str(e), None
-    await message.reply(text, reply_markup=kb)
+    await message.reply(fit(text), reply_markup=kb)
 
 
 async def period(message: Message, svc: Service, days: int) -> None:
@@ -382,7 +390,7 @@ async def on_pick(cb: CallbackQuery, svc: Service) -> None:
         text, kb = await friend_card(svc, friend, n)
     except OpenDotaError as e:
         text, kb = str(e), None
-    await edit(cb, text, kb)
+    await edit(cb, fit(text), kb)
 
 
 @router.callback_query(F.data.startswith("o:"))
@@ -398,7 +406,7 @@ async def on_open(cb: CallbackQuery, svc: Service) -> None:
         text, kb = await match_card(svc, match_id)
     except OpenDotaError as e:
         text, kb = str(e), None
-    await cb.message.reply(text, reply_markup=kb)
+    await cb.message.reply(fit(text), reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("m:"))

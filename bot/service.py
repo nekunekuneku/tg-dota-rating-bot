@@ -156,6 +156,13 @@ class Service:
 
     async def player_games(self, account_id: int, limit: int, force: bool = False) -> list[tuple[MatchRating, PlayerRating]]:
         recent = [r for r in await self.od.recent_matches(account_id, force=force) if is_real_game(r)]
+        if len(recent) < limit:  # recentMatches has 20, some of them event games: look further back
+            seen = {r["match_id"] for r in recent}
+            try:
+                older = await self.od.history(account_id, HISTORY_DAYS)
+            except OpenDotaError:
+                older = []
+            recent += [r for r in older if is_real_game(r) and r["match_id"] not in seen]
         recent = sorted(recent, key=lambda r: -(r.get("start_time") or 0))[:limit]
         return await self._rate_for(account_id, [r["match_id"] for r in recent])
 

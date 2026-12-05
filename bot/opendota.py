@@ -51,6 +51,7 @@ HEROES_TTL = 7 * 86400
 BENCH_TTL = 7 * 86400
 STRATZ_MATCH_TTL = 30 * 60  # STRATZ copies are temporary: OpenDota's replaces them when it's back
 DOWN_FOR = 2 * 60  # after OpenDota times out, go straight to STRATZ for this long
+RATE_LIMIT_WAITS = 6  # 429s waited out per request (2+5+8+11+14+15 s)
 AWARDS_RETRY = 10 * 60  # STRATZ gets new games with a delay: ask again for awards after this
 AWARDS_GIVE_UP = 2 * 86400  # ...but stop asking once the game is this old
 HISTORY_TTL = 30 * 60
@@ -59,6 +60,13 @@ HISTORY_FIELDS = [
     "hero_id", "kills", "deaths", "assists", "player_slot", "radiant_win",
     "duration", "start_time", "game_mode", "lobby_type",
 ]  # fmt: skip
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    try:
+        return min(30.0, float(r.headers.get("Retry-After", "")))
+    except ValueError:
+        return None
 
 
 class OpenDotaError(Exception):
@@ -117,7 +125,9 @@ class OpenDota:
             raise OpenDotaError("OpenDota is down")
         if self.api_key:
             params["api_key"] = self.api_key
-        for attempt in range(tries):
+        limited = 0
+        attempt = 0
+        while attempt < tries:
             async with self.sem:
                 try:
                     r = await self.client.request(method, path, params=params)
@@ -130,14 +140,21 @@ class OpenDota:
                     if attempt == tries - 1:
                         raise OpenDotaError("OpenDota is not responding, try again in a minute") from e
                     await asyncio.sleep(1 + attempt)
+                    attempt += 1
                     continue
             if r.status_code == 429:
-                await asyncio.sleep(2 + 3 * attempt)
+                # Per-minute limit: a big list (/last 30 on a cold cache) can hit it. Wait it out
+                # rather than drop games, up to about a minute in all.
+                limited += 1
+                if limited > RATE_LIMIT_WAITS:
+                    break
+                await asyncio.sleep(_retry_after(r) or min(15, 2 + 3 * (limited - 1)))
                 continue
             if r.status_code == 404:
                 return None
             if r.status_code >= 500:
                 await asyncio.sleep(1 + attempt)
+                attempt += 1
                 continue
             if r.status_code >= 400:
                 raise OpenDotaError(f"OpenDota returned {r.status_code}")

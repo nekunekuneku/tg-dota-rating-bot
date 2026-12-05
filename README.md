@@ -14,7 +14,7 @@ A small Telegram bot for a friend group. Ask it about a match and it tells you w
 
 | Command | What it does |
 |---|---|
-| `/last [name] [N]` | Someone's last game. With N: a list of their last N games (max 20); tap a number to open one. No name → tap a name button |
+| `/last [name] [N]` | Someone's last game. With N: a list of their last N games (max 30); tap a number to open one. No name → tap a name button |
 | `/ourlast [names] [N]` | The squad's last game (2+ friends in it), or a list of the last N. With names: only games they all played |
 | `/match <id>` | Rate any match |
 | `/week`, `/month` | Leaderboard and awards |

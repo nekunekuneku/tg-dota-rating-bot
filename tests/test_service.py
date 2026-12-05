@@ -136,7 +136,7 @@ def test_parse_last_args():
     assert parse_args("nick") == ("nick", 1)
     assert parse_args("nick 5") == ("nick", 5)
     assert parse_args("5 gs smurf") == ("gs smurf", 5)
-    assert parse_args("99") == ("", 20)  # capped at 20
+    assert parse_args("99") == ("", 30)  # capped at 30
     assert parse_args("55775392") == ("55775392", 1)  # big numbers are Friend IDs
 
 
@@ -414,3 +414,39 @@ def test_group_matches_look_further_back_when_recent_games_are_events(tmp_path):
         await db.close()
 
     run(go())
+
+
+def test_last_n_looks_past_the_recent_20(tmp_path):
+    recent = [{"match_id": 8000000001, "start_time": 5, "game_mode": 22}] + [
+        {"match_id": 100 + i, "start_time": 10 + i, "game_mode": 19} for i in range(19)  # events
+    ]
+    older = [{"match_id": 8000000001, "start_time": 5, "game_mode": 22}, {"match_id": 8000000002, "start_time": 4, "game_mode": 22}]
+
+    def handler(req):
+        p = req.url.path
+        if p.endswith("/recentMatches"):
+            return httpx.Response(200, json=recent)
+        if p.endswith("/matches") and "/players/" in p:
+            return httpx.Response(200, json=older)
+        if p.endswith("/matches/8000000001"):
+            return httpx.Response(200, json=BASE_MATCH)
+        if p.endswith("/matches/8000000002"):
+            return httpx.Response(200, json={**copy.deepcopy(BASE_MATCH), "match_id": 8000000002})
+        return httpx.Response(404)
+
+    async def go():
+        db, od, svc = await make_service(tmp_path, handler)
+        assert [m.match_id for m, _ in await svc.player_games(1000, 30)] == [8000000001, 8000000002]
+        await od.close()
+        await db.close()
+
+    run(go())
+
+
+def test_long_lists_are_cut_at_a_line_break():
+    from bot.handlers import MAX_TEXT, fit
+
+    text = "\n".join(f"{i}. <b>line</b> " + "x" * 80 for i in range(100))
+    out = fit(text)
+    assert len(out) <= MAX_TEXT and out.endswith("\n…") and out.split("\n")[-2].endswith("x")
+    assert fit("short") == "short"
